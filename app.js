@@ -261,10 +261,8 @@ function ensureSpreadAssignments(db, viewDate) {
     // Prayer lists: spread each list over the month the first time it is looked at.
     const oldest = monthKey(new Date(new Date().getFullYear(), new Date().getMonth() - 2, 1));
     db.lists.forEach(l => {
-        if (l.cadence === 'week') {
-            if (l.names.some(n => n.wd === undefined)) { assignWeekly(db, l, false); changed = true; }
-            return;
-        }
+        if (l.names.some(n => nameCadence(l, n) === 'week' && n.wd === undefined)) { assignWeekly(db, l, false); changed = true; }
+        if (!listHasMonthly(l)) return;
         l.assigned = l.assigned || {};
         Object.keys(l.assigned).forEach(k => { if (k < oldest) { delete l.assigned[k]; changed = true; } });
         if (mk < nowKey || l.assigned[mk] || mk < (l.start || '').slice(0, 7)) return;
@@ -841,7 +839,7 @@ function renderCalendar() {
         const rest = loads.slice(from - 1);
         const lo = Math.min(...rest), hi = Math.max(...rest);
         const canEven = db.monthly.some(m => m.rule.type === 'spread' && (m.assigned || {})[monthKey(calMonth)]) ||
-            db.lists.some(l => l.cadence !== 'week' && l.order !== 'inOrder' && (l.assigned || {})[monthKey(calMonth)]);
+            db.lists.some(l => listHasMonthly(l) && l.order !== 'inOrder' && (l.assigned || {})[monthKey(calMonth)]);
         const even = hi - lo <= 2;
         balance = `
             <div class="card balance">

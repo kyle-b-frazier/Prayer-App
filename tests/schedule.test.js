@@ -286,3 +286,49 @@ test('weekly list names never show before the list started', () => {
     assert.strictEqual(S.listItemsOn(db, d(2027, 1, 5)).length, 0);
     assert.strictEqual(S.listItemsOn(db, d(2027, 1, 12)).length, 1);
 });
+
+test('per-person list: each name follows its own rhythm', () => {
+    const db = emptyDB();
+    const l = { id: 1, name: 'People', cadence: 'each', order: 'balanced', skip: [], assigned: {}, names: [
+        { id: 10, text: 'Weekly', cadence: 'week' }, { id: 11, text: 'Twice', cadence: 'twice' },
+        { id: 12, text: 'Monthly', cadence: 'month' }, { id: 13, text: 'Unset' },
+        { id: 14, text: 'Q1', cadence: 'quarter' }, { id: 15, text: 'Q2', cadence: 'quarter' }, { id: 16, text: 'Q3', cadence: 'quarter' }] };
+    db.lists = [l];
+    S.assignWeekly(db, l, true);
+    S.assignList(db, l, 2027, 0, 1);
+    const a = l.assigned['2027-01'];
+    assert.ok(l.names[0].wd !== undefined && !a[10], 'weekly name gets a weekday, not dates');
+    assert.ok(l.names.slice(1).every(n => n.wd === undefined));
+    assert.equal(a[11].length, 2);
+    assert.ok(Number(a[11][0].slice(8)) <= 15 && Number(a[11][1].slice(8)) >= 16, 'one date in each half');
+    assert.equal(a[12].length, 1);
+    assert.equal(a[13].length, 1, 'no rhythm set means monthly');
+    assert.equal([14, 15, 16].filter(id => a[id]).length, 1, 'a third of the quarterly names each month');
+    // The weekly name shows on its weekday every week.
+    const wd = l.names[0].wd;
+    const days = Array.from({ length: 31 }, (_, i) => d(2027, 1, i + 1)).filter(x => S.listItemsOn(db, x).some(it => it.name.id === 10));
+    assert.ok(days.length >= 4 && days.every(x => S.wdIndex(x) === wd));
+    assert.equal(S.weeklyListLoad(db, wd), 1);
+    assert.ok(S.listHasMonthly(l));
+});
+
+test('per-person list with only weekly names needs no monthly spread', () => {
+    const db = emptyDB();
+    const l = { id: 1, name: 'People', cadence: 'each', skip: [], assigned: {}, names: [{ id: 10, text: 'A', cadence: 'week' }] };
+    db.lists = [l];
+    assert.ok(!S.listHasMonthly(l));
+    S.assignList(db, l, 2027, 0, 1);
+    assert.deepEqual(l.assigned, {});
+});
+
+test('switching a name from weekly to monthly drops its weekday', () => {
+    const db = emptyDB();
+    const l = { id: 1, name: 'People', cadence: 'each', skip: [], assigned: {}, names: [{ id: 10, text: 'A', cadence: 'week' }] };
+    db.lists = [l];
+    S.assignWeekly(db, l, true);
+    l.names[0].cadence = 'month';
+    S.assignWeekly(db, l, false);
+    assert.equal(l.names[0].wd, undefined);
+    S.assignList(db, l, 2027, 0, 1);
+    assert.equal(l.assigned['2027-01'][10].length, 1);
+});

@@ -5,7 +5,9 @@
 let openListId = null;   // the list whose page is open on the Lists tab
 let LF = null;           // list form state while the sheet is open
 
-const CADENCE_OPTS = [['week', 'Weekly'], ['month', 'Monthly'], ['twice', '2× a month'], ['quarter', 'Quarterly']];
+const CADENCE_OPTS = [['week', 'Weekly'], ['month', 'Monthly'], ['twice', '2× a month'], ['quarter', 'Quarterly'], ['each', 'Per person']];
+// The rhythms one person in a "Per person" list can have.
+const RHYTHM_OPTS = [['week', 'Weekly'], ['twice', 'Twice a month'], ['month', 'Monthly'], ['quarter', 'Every 3 months']];
 
 // ---- Sub-lists ----
 // A sub-list is a named section inside a list (e.g. Elders, Staff). The list's rhythm covers every name;
@@ -40,14 +42,20 @@ function progressText(pr) { return pr.total ? `${pr.done} of ${pr.total} ${pr.la
 
 // Give names that have no day yet a place, without moving anyone else.
 function placeNewNames(db, list) {
-    if (list.cadence === 'week') { assignWeekly(db, list, false); return; }
+    assignWeekly(db, list, false);
+    if (!listHasMonthly(list)) return;
     const t = new Date();
     if ((list.assigned || {})[monthKey(t)]) assignList(db, list, t.getFullYear(), t.getMonth(), t.getDate(), true);
 }
 
-// When a name comes up next, in words.
+// When a name comes up next, in words. In a per-person list, its rhythm comes first ("Weekly · Thursdays").
 function nameWhen(list, name) {
-    if (list.cadence === 'week') return name.wd === undefined ? '' : weekDays[name.wd] + 's';
+    const cad = nameCadence(list, name);
+    const when = cad === 'week' ? (name.wd === undefined ? '' : weekDays[name.wd] + 's') : nextDateText(list, name);
+    return list.cadence === 'each' ? [rhythmLabels[cad], when].filter(Boolean).join(' · ') : when;
+}
+
+function nextDateText(list, name) {
     const t = new Date(), todayKey = dateKey(t);
     for (let i = 0; i < 4; i++) {
         const m = new Date(t.getFullYear(), t.getMonth() + i, 1);
@@ -315,6 +323,7 @@ function openListNameMenu(listId, nameId) {
             { text: "Cancel", isCancel: true, action: () => {} }
         ], true, n.text)) }
     ];
+    if (l.cadence === 'each') opts.push({ text: `How often: ${rhythmLabels[nameCadence(l, n)]}`, action: later(() => chooseRhythm(listId, nameId)) });
     opts.push({ text: n.section ? `Move to another sub-list` : `Move to a sub-list`, action: later(() => moveNameToSection(listId, nameId)) });
     if (!(currentView === 'lists' && openListId === listId)) opts.push({ text: `Open ${l.name}`, action: () => showLists(listId) });
     opts.push({ text: "Remove from list", bg: 'var(--terracotta)', color: 'white', action: () => {
@@ -327,12 +336,39 @@ function openListNameMenu(listId, nameId) {
     showModal(n.text, opts);
 }
 
+// Pick how often one person in a per-person list comes up.
+function chooseRhythm(listId, nameId) {
+    const db = getDB();
+    const l = db.lists.find(x => x.id === listId);
+    const n = l && l.names.find(x => x.id === nameId);
+    if (!n) return;
+    const cur = nameCadence(l, n);
+    const opts = RHYTHM_OPTS.map(([v, label]) => ({ text: (v === cur ? '✓ ' : '') + label, action: () => {
+        if (v === cur) return;
+        n.cadence = v;
+        // Keep the days already prayed; place them afresh from today on.
+        const today = dateKey(new Date());
+        Object.values(l.assigned || {}).forEach(a => {
+            if (!a[n.id]) return;
+            a[n.id] = a[n.id].filter(k => k < today);
+            if (!a[n.id].length) delete a[n.id];
+        });
+        placeNewNames(db, l);
+        saveDB(db);
+        renderCurrent();
+        showToast(`${n.text}: ${rhythmLabels[v].toLowerCase()}`);
+    }}));
+    opts.push({ text: "Cancel", isCancel: true, action: () => {} });
+    showModal(`How often for ${n.text}?`, opts);
+}
+
 // ---- New / edit list sheet ----
 
 function openListForm(id, focusNames) {
     const l = id ? getDB().lists.find(x => x.id === id) : null;
-    LF = l ? { mode: 'edit', id, cadence: l.cadence, order: l.order || 'balanced', skip: (l.skip || []).slice() }
-           : { mode: 'new', cadence: 'month', order: 'balanced', skip: [] };
+    LF = l ? { mode: 'edit', id, cadence: l.cadence, order: l.order || 'balanced', skip: (l.skip || []).slice(),
+               rhythms: Object.fromEntries(l.names.map(n => [n.text, nameCadence(l, n) === 'each' ? 'month' : nameCadence(l, n)])) }
+           : { mode: 'new', cadence: 'month', order: 'balanced', skip: [], rhythms: {} };
     document.getElementById('listTitle').innerText = l ? 'Edit list' : 'New prayer list';
     document.getElementById('lfSaveBtn').innerText = l ? 'Save changes' : 'Create list';
     document.getElementById('lfName').value = l ? l.name : '';
@@ -354,6 +390,20 @@ function closeListForm() {
 }
 
 function lfSet(field, v) { LF[field] = v; renderListOpts(); }
+function lfRhythm(sel) { LF.rhythms[sel.dataset.name] = sel.value; renderListPreview(); }
+
+// In a per-person list: one "how often" choice for each name in the box.
+function renderRhythms(names) {
+    const box = document.getElementById('lfRhythms');
+    if (LF.cadence !== 'each' || !names.length) { box.innerHTML = ''; box.hidden = true; return; }
+    box.hidden = false;
+    const seen = new Set();
+    box.innerHTML = `<span class="ap-hint">How often for each person</span>` + names.filter(x => !seen.has(x.text) && seen.add(x.text)).map(x => {
+        const v = LF.rhythms[x.text] || 'month';
+        return `<label class="lf-rhythm"><span>${esc(x.text)}</span><select data-name="${esc(x.text)}" onchange="lfRhythm(this)" aria-label="How often for ${esc(x.text)}">${
+            RHYTHM_OPTS.map(([o, t]) => `<option value="${o}" ${o === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+    }).join('');
+}
 function lfSkip(i) { const k = LF.skip.indexOf(i); k > -1 ? LF.skip.splice(k, 1) : LF.skip.push(i); renderListOpts(); }
 
 function renderListOpts() {
@@ -393,6 +443,7 @@ function renderListPreview() {
     if (!LF) return;
     const names = parseNames(document.getElementById('lfNames').value);
     const name = document.getElementById('lfName').value.trim();
+    renderRhythms(names);
     const secCount = parseSections(document.getElementById('lfNames').value).length;
     document.getElementById('lfCount').innerText = names.length ? `${names.length} ${names.length === 1 ? 'name' : 'names'}${secCount ? ` · ${secCount} sub-list${secCount === 1 ? '' : 's'}` : ''}` : '';
     const preview = document.getElementById('lfPreview');
@@ -409,13 +460,23 @@ function renderListPreview() {
     }
     const sim = JSON.parse(JSON.stringify(getDB()));
     sim.lists = sim.lists.filter(l => l.id !== LF.id);
-    const tmp = { id: -1, name, cadence: LF.cadence, order: LF.order, skip: LF.skip.slice(), assigned: {}, names: names.map((x, i) => ({ id: -2 - i, text: x.text })) };
+    const tmp = { id: -1, name, cadence: LF.cadence, order: LF.order, skip: LF.skip.slice(), assigned: {}, names: names.map((x, i) => ({ id: -2 - i, text: x.text, cadence: LF.rhythms[x.text] || 'month' })) };
     sim.lists.push(tmp);
     const t = new Date(), next = new Date(t.getFullYear(), t.getMonth() + 1, 1);
     const open = weekDays.length - LF.skip.length;
     let cells, headline;
     const perDay = avg => Math.round(avg) <= 1 ? 'About 1 name a day' : `About ${Math.round(avg)} names a day`;
-    if (LF.cadence === 'week') {
+    if (LF.cadence === 'each') {
+        assignWeekly(sim, tmp, true);
+        assignList(sim, tmp, next.getFullYear(), next.getMonth(), 1);
+        const a = tmp.assigned[monthKey(next)] || {};
+        const dim = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate();
+        const per = Array.from({ length: dim }, (_, i) => tmp.names.filter(n => n.wd === wdIndex(new Date(next.getFullYear(), next.getMonth(), i + 1))).length);
+        Object.values(a).flat().forEach(k => { per[Number(k.slice(8)) - 1]++; });
+        const counts = RHYTHM_OPTS.map(([v, t]) => [tmp.names.filter(n => nameCadence(tmp, n) === v).length, t.toLowerCase()]).filter(c => c[0]);
+        headline = counts.map(([c, t]) => `${c} ${t}`).join(' · ');
+        cells = `<div class="ap-strip">${per.map((n, i) => `<span class="${n ? 'on' : ''}" title="${n} on day ${i + 1}">${n > 1 ? n : ''}</span>`).join('')}</div>`;
+    } else if (LF.cadence === 'week') {
         assignWeekly(sim, tmp, true);
         const per = weekDays.map((_, i) => tmp.names.filter(n => n.wd === i).length);
         const avg = names.length / open;
@@ -434,7 +495,7 @@ function renderListPreview() {
         cells = `<div class="ap-strip">${per.map((n, i) => `<span class="${n ? 'on' : ''}" title="${n} on day ${i + 1}">${n > 1 ? n : ''}</span>`).join('')}</div>`;
     }
     const monthName = next.toLocaleDateString(undefined, { month: 'long' });
-    const sub = LF.cadence === 'quarter' ? `A third of the names each month, so everyone every 3 months.` :
+    const sub = LF.cadence === 'each' ? `${monthName}, with everyone on their own rhythm.` : LF.cadence === 'quarter' ? `A third of the names each month, so everyone every 3 months.` :
         LF.cadence === 'week' ? `The same day every week.` : `${monthName}: ${LF.order === 'inOrder' ? 'evenly spaced, in list order' : 'on your lightest days'}.`;
     preview.innerHTML = `<div class="lf-headline">${headline}</div><p class="ap-hint">${sub}</p>${cells}`;
     const first = LF.mode === 'new' && LF.cadence !== 'week' && LF.cadence !== 'twice' && t.getDate() > 1
@@ -449,16 +510,18 @@ function saveListForm() {
     const sections = parseSections(document.getElementById('lfNames').value);
     if (!name || !names.length || LF.skip.length === 7) return;
     const withSection = (obj, sec) => { if (sec) obj.section = sec; else delete obj.section; return obj; };
+    // Per-person lists keep a rhythm on each name; other lists use the list's.
+    const withRhythm = obj => { if (LF.cadence === 'each') obj.cadence = LF.rhythms[obj.text] || 'month'; else delete obj.cadence; return obj; };
     const db = getDB();
     const t = new Date(), y = t.getFullYear(), mo = t.getMonth(), mk = monthKey(t);
     let list, msg;
     if (LF.mode === 'new') {
         const base = Date.now();
         list = { id: base, name, cadence: LF.cadence, order: LF.order, skip: LF.skip.slice(), start: dateKey(t), assigned: {}, sections,
-                 names: names.map((x, i) => withSection({ id: base + i + 1, text: x.text }, x.section)) };
+                 names: names.map((x, i) => withRhythm(withSection({ id: base + i + 1, text: x.text }, x.section))) };
         db.lists.push(list);
-        if (list.cadence === 'week') assignWeekly(db, list, true);
-        else assignList(db, list, y, mo, t.getDate());
+        assignWeekly(db, list, true);
+        if (listHasMonthly(list)) assignList(db, list, y, mo, t.getDate());
         msg = `${name} created`;
     } else {
         list = db.lists.find(x => x.id === LF.id);
@@ -470,20 +533,24 @@ function saveListForm() {
             if (hit) { used.add(hit.id); return withSection(hit, x.section); }
             return withSection({ id: base + i + 1, text: x.text }, x.section);
         });
+        // A name whose rhythm changed is placed afresh from today on.
+        const today = dateKey(t), before = new Map(list.names.map(n => [n.id, nameCadence(list, n)]));
         list.sections = sections;
-        const wasWeek = list.cadence === 'week';
         const changed = list.cadence !== LF.cadence || (list.order || 'balanced') !== LF.order ||
             JSON.stringify((list.skip || []).slice().sort()) !== JSON.stringify(LF.skip.slice().sort());
         Object.assign(list, { name, cadence: LF.cadence, order: LF.order, skip: LF.skip.slice() });
+        list.names.forEach(withRhythm);
         list.assigned = list.assigned || {};
         Object.keys(list.assigned).forEach(k => { if (k > mk) delete list.assigned[k]; });   // later months are spread fresh
-        if (list.cadence === 'week') {
-            if (!wasWeek) list.assigned = {};
-            assignWeekly(db, list, changed);
-        } else {
-            if (wasWeek) list.names.forEach(n => { delete n.wd; });
-            assignList(db, list, y, mo, t.getDate(), !changed);
-        }
+        const cur = list.assigned[mk] || {};
+        list.names.forEach(n => {
+            if (!cur[n.id] || !before.has(n.id) || before.get(n.id) === nameCadence(list, n)) return;
+            cur[n.id] = cur[n.id].filter(k => k < today);
+            if (!cur[n.id].length) delete cur[n.id];
+        });
+        if (!listHasMonthly(list)) list.assigned = {};
+        assignWeekly(db, list, changed);
+        if (listHasMonthly(list)) assignList(db, list, y, mo, t.getDate(), !changed);
         msg = 'List saved';
     }
     saveDB(db);

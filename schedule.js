@@ -192,15 +192,25 @@
     //   'twice'   each name once in each half of the month (1st–15th, 16th–end)
     //   'quarter' a third of the names each month, so each name comes up every 3 months
     // order: 'balanced' puts names on the lightest days; 'inOrder' spaces them evenly in list order.
+    //   'each'    every name has its own rhythm (name.cadence: week, twice, month or quarter; monthly if unset)
     // skip: weekday indexes (0 = Monday) the list never uses.
     // Dates for monthly cadences are stored per month: list.assigned['YYYY-MM'][nameId] = ['YYYY-MM-DD', ...].
-    const cadenceLabels = { week: 'Each once a week', month: 'Each once a month', twice: 'Each twice a month', quarter: 'Each every 3 months' };
+    const cadenceLabels = { week: 'Each once a week', month: 'Each once a month', twice: 'Each twice a month', quarter: 'Each every 3 months', each: 'Each on their own rhythm' };
+    const rhythmLabels = { week: 'Weekly', twice: 'Twice a month', month: 'Monthly', quarter: 'Every 3 months' };
 
-    // Names that come up in the given month (0-based month).
+    // The rhythm one name follows: its own in a per-person list, else the list's.
+    function nameCadence(list, n) {
+        return list.cadence === 'each' ? (rhythmLabels[n.cadence] ? n.cadence : 'month') : list.cadence;
+    }
+    const isWeekly = (l, n) => nameCadence(l, n) === 'week';
+    // Whether any of the list's names are placed by month (anything but weekly).
+    function listHasMonthly(l) { return (l.names || []).some(n => !isWeekly(l, n)); }
+
+    // Names that come up in the given month (0-based month); weekly names are placed by weekday instead.
     function listDue(list, year, month) {
-        if (list.cadence !== 'quarter') return list.names.slice();
         const r = ((year * 12 + month) % 3 + 3) % 3;
-        return list.names.filter((_, i) => i % 3 === r);
+        let q = 0;
+        return list.names.filter(n => !isWeekly(list, n) && (nameCadence(list, n) !== 'quarter' || q++ % 3 === r));
     }
 
     // List names on date d: [{ list, name }].
@@ -208,7 +218,7 @@
         const out = [], k = dateKey(d), mk = monthKey(d), wd = wdIndex(d);
         (db.lists || []).forEach(l => (l.names || []).forEach(n => {
             if (l.start && k < l.start) return;
-            const on = l.cadence === 'week' ? n.wd === wd : (((l.assigned || {})[mk] || {})[n.id] || []).includes(k);
+            const on = isWeekly(l, n) ? n.wd === wd : (((l.assigned || {})[mk] || {})[n.id] || []).includes(k);
             if (on) out.push({ list: l, name: n });
         }));
         return out;
@@ -216,19 +226,21 @@
 
     // Names from weekly lists on weekday index wd.
     function weeklyListLoad(db, wd) {
-        return (db.lists || []).reduce((s, l) => s + (l.cadence === 'week' ? (l.names || []).filter(n => n.wd === wd).length : 0), 0);
+        return (db.lists || []).reduce((s, l) => s + (l.names || []).filter(n => isWeekly(l, n) && n.wd === wd).length, 0);
     }
 
     // Give each weekly-list name a weekday. With all = false only names without one (or on a skipped day) move.
     function assignWeekly(db, list, all) {
-        if (list.cadence !== 'week') return;
+        list.names.forEach(n => { if (!isWeekly(list, n)) delete n.wd; });
+        const weekly = list.names.filter(n => isWeekly(list, n));
+        if (!weekly.length) return;
         const skip = list.skip || [];
         const wds = [0, 1, 2, 3, 4, 5, 6].filter(i => !skip.includes(i));
         if (!wds.length) wds.push(0);
-        const todo = list.names.filter(n => all || n.wd === undefined || !wds.includes(n.wd));
+        const todo = weekly.filter(n => all || n.wd === undefined || !wds.includes(n.wd));
         todo.forEach(n => { delete n.wd; });
         const load = weekDays.map((d, i) => db.everyday.length + (db[d] || []).length + weeklyListLoad(db, i));
-        const own = weekDays.map((_, i) => list.names.filter(n => n.wd === i).length);
+        const own = weekDays.map((_, i) => weekly.filter(n => n.wd === i).length);
         todo.forEach((n, i) => {
             const wd = list.order === 'inOrder' ? wds[Math.floor(i * wds.length / todo.length)]
                 : wds.reduce((b, x) => own[x] < own[b] || (own[x] === own[b] && load[x] < load[b]) ? x : b, wds[0]);
@@ -241,7 +253,7 @@
     // Spread a monthly-cadence list over one month (0-based), using days from fromDay on.
     // Dates before fromDay are kept; with keepFuture, every existing date is kept and only missing names get one.
     function assignList(db, list, year, month, fromDay, keepFuture) {
-        if (list.cadence === 'week') return;
+        if (!listHasMonthly(list)) return;
         const mk = monthKey(new Date(year, month, 1));
         const dim = new Date(year, month + 1, 0).getDate();
         const skip = list.skip || [];
@@ -259,20 +271,23 @@
         }
         const open = all.filter(d => d.getDate() >= fromDay);
         let due = listDue(list, year, month);
+        const twice = n => nameCadence(list, n) === 'twice';
         // The month a list starts: begin at the normal pace instead of squeezing every name into the days left.
-        if (list.start && list.start.slice(0, 7) === mk && list.cadence !== 'twice') {
+        // (Twice-a-month names just start with whichever half is left.)
+        if (list.start && list.start.slice(0, 7) === mk) {
             const startDay = Number(list.start.slice(8));
             const left = all.filter(d => d.getDate() >= startDay).length;
-            due = due.slice(0, Math.ceil(due.length * left / Math.max(1, all.length)));
+            const rest = due.filter(n => !twice(n));
+            const keep = new Set(rest.slice(0, Math.ceil(rest.length * left / Math.max(1, all.length))));
+            due = due.filter(n => twice(n) || keep.has(n));
         }
-        const windows = list.cadence === 'twice' ? [[1, 15], [16, dim]] : [[1, dim]];
         const slots = [];
-        windows.forEach(([a, b]) => {
+        [[[[1, 15], [16, dim]], due.filter(twice)], [[[1, dim]], due.filter(n => !twice(n))]].forEach(([windows, names]) => windows.forEach(([a, b]) => {
             const dates = open.filter(d => d.getDate() >= a && d.getDate() <= b);
             if (!dates.length) return;
-            const need = due.filter(n => !(kept[n.id] || []).some(k => { const x = Number(k.slice(8)); return x >= a && x <= b; }));
+            const need = names.filter(n => !(kept[n.id] || []).some(k => { const x = Number(k.slice(8)); return x >= a && x <= b; }));
             need.forEach((n, i) => slots.push({ id: n.id, dates, i, count: need.length }));
-        });
+        }));
         const load = new Map(open.map(d => [dateKey(d), dayLoad(db, d)]));
         // Names from this list already on each day, so the list itself is spread first and other prayers only break ties.
         const own = new Map(open.map(d => [dateKey(d), 0]));
@@ -295,7 +310,7 @@
     function evenOutMonth(db, year, month, fromDay) {
         const mk = monthKey(new Date(year, month, 1));
         const spreads = db.monthly.filter(m => m.rule.type === 'spread' && (m.assigned || {})[mk]);
-        const lists = (db.lists || []).filter(l => l.cadence !== 'week' && l.order !== 'inOrder' && (l.assigned || {})[mk]);
+        const lists = (db.lists || []).filter(l => listHasMonthly(l) && l.order !== 'inOrder' && (l.assigned || {})[mk]);
         spreads.forEach(m => { m.assigned[mk] = m.assigned[mk].filter(k => Number(k.slice(8)) < fromDay); });
         lists.forEach(l => {
             const a = l.assigned[mk];
@@ -314,7 +329,7 @@
         return parts.join(' · ');
     }
 
-    const api = { cadenceLabels, listDue, listItemsOn, weeklyListLoad, assignWeekly, assignList, evenOutMonth, describeList, pointSurfaces, pointApplies, pointExpired, describePoint, surfacedPoints, leastLoadedNthWeekday, rangeMatches, describeRange, leastLoadedWeekdays, weekDays, occLabels, pad2, dateKey, monthKey, wdIndex, parseDateKey, nthMatches, dateMatches, monthlyApplies, describeRule, dayLoad, assignSpread };
+    const api = { cadenceLabels, rhythmLabels, nameCadence, listHasMonthly, listDue, listItemsOn, weeklyListLoad, assignWeekly, assignList, evenOutMonth, describeList, pointSurfaces, pointApplies, pointExpired, describePoint, surfacedPoints, leastLoadedNthWeekday, rangeMatches, describeRange, leastLoadedWeekdays, weekDays, occLabels, pad2, dateKey, monthKey, wdIndex, parseDateKey, nthMatches, dateMatches, monthlyApplies, describeRule, dayLoad, assignSpread };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else Object.assign(root, api);
 })(typeof window !== 'undefined' ? window : globalThis);
