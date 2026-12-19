@@ -369,6 +369,8 @@ function applyPendingPoint(p) {
     const finish = msg => { selDate = dateKey(new Date()); currentDay = weekDays[wdIndex(new Date())]; showTab('today'); showToast(msg); };
     const raw = p.when !== undefined ? p.when : String(p.days || '');
     const w = parseWhen(raw);
+    // Nothing came through for "when": usually the Shortcut's When answer isn't wired into the link.
+    const noWhen = raw.trim() ? '' : ' (no “when” was sent)';
     if (w.unknown) {
         // Couldn't read the "when": ask, with the common answers.
         const retry = v => applyPendingPoint(Object.assign({}, p, { when: v }));
@@ -383,9 +385,9 @@ function applyPendingPoint(p) {
     const asOwn = () => {
         const label = addOwnPrayer(db, p.who ? `${p.who}: ${p.text}` : p.text, w);
         saveDB(db);
-        finish(`Added, ${label}`);
+        finish(`Added, ${label}${noWhen}`);
     };
-    const put = t => { const when = addPointTo(db, t, p.text, w); saveDB(db); finish(`Added to ${t.text}, ${when}`); };
+    const put = t => { const when = addPointTo(db, t, p.text, w); saveDB(db); finish(`Added to ${t.text}, ${when}${noWhen}`); };
     // No one named ("", "nobody", "me", "skip"): it's a prayer of its own, no need to ask.
     if (!p.who || /^(no ?one|nobody|none|no|nothing|skip|me|myself|n\/a)$/i.test(p.who)) { p.who = ''; return asOwn(); }
     const hits = matchPeople(db, p.who);
