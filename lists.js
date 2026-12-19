@@ -77,26 +77,101 @@ function renderLists() {
         const pr = progress[l.id];
         const pct = pr.total ? Math.round(pr.done / pr.total * 100) : 0;
         return `
+        <div class="list-card-wrap" data-sort-id="${l.id}">
         <button type="button" class="card list-card" onclick="showLists(${l.id})">
             <span class="list-card-head"><span class="list-card-name">${esc(l.name)}</span><span class="prayer-meta">${countText(l)}</span></span>
             <span class="list-card-rhythm">${svg('repeat')}${esc(describeList(l))}</span>
             <span class="list-card-progress"><span class="progress-track"><span class="progress-fill gold" style="width:${pct}%"></span></span><span class="prayer-meta">${progressText(pr)}</span></span>
-        </button>`;
+        </button>
+        ${db.lists.length > 1 ? `<div class="drag-handle" role="button" tabindex="0" aria-label="Drag to move ${esc(l.name)}">≡</div>` : ''}
+        </div>`;
     }).join('');
     el.innerHTML = `
         <p class="intro">Groups of names the app spreads across the month for you: church families, missionaries, friends far away.</p>
         <button type="button" class="btn-primary" onclick="openListForm()">+ New list</button>
         <div class="list-cards">${cards || '<p class="empty">No lists yet. Paste in a list of names and choose how often to pray for each one.</p>'}</div>
+        ${db.lists.length > 1 ? '<p class="hint-small">Drag ≡ to put the lists that matter most at the top. Today follows this order.</p>' : ''}
         ${scheduledListHtml(db)}`;
+    makeSortable(el.querySelector('.list-cards'), ids => {
+        const db = getDB();
+        db.lists.sort((a, b) => ids.indexOf(String(a.id)) - ids.indexOf(String(b.id)));
+        saveDB(db);
+    });
+}
+
+// Drag-to-reorder for the Lists page: items carry data-sort-id and a .drag-handle; onDrop gets the new id order
+// (as strings) of the items in the dropped item's group. Pointer events cover mouse, pen and touch alike;
+// Up/Down arrows on a focused handle move it too.
+function makeSortable(container, onDrop) {
+    if (!container) return;
+    const siblings = item => [...item.parentNode.children].filter(x => x.dataset.sortId !== undefined);
+    const done = item => onDrop(siblings(item).map(x => x.dataset.sortId));
+    container.querySelectorAll('.drag-handle').forEach(h => {
+        const item = h.closest('[data-sort-id]');
+        h.addEventListener('pointerdown', e => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            h.setPointerCapture(e.pointerId);
+            item.classList.add('dragging');
+            const before = siblings(item).map(x => x.dataset.sortId).join();
+            let x = e.clientX, y = e.clientY, raf = 0;
+            // The visible band between the sticky header and the tab bar.
+            const band = () => {
+                const head = document.querySelector('.app-head'), bar = document.querySelector('.tabbar');
+                return [head ? head.getBoundingClientRect().bottom : 0, bar ? bar.getBoundingClientRect().top : window.innerHeight];
+            };
+            const place = () => {
+                const [top, bottom] = band(), py = Math.min(Math.max(y, top + 4), bottom - 4);
+                const hit = document.elementFromPoint(x, py);
+                const over = hit && hit.closest('[data-sort-id]');
+                if (!over || over === item || over.parentNode !== item.parentNode) return;
+                // Move the neighbour, not the dragged item: re-inserting the item would drop the pointer capture.
+                const sib = siblings(item), down = sib.indexOf(over) > sib.indexOf(item);
+                const r = over.getBoundingClientRect();
+                if (down && py > r.top + r.height / 2) item.parentNode.insertBefore(over, item);
+                else if (!down && py < r.top + r.height / 2) item.parentNode.insertBefore(over, item.nextSibling);
+            };
+            // Keep scrolling while the finger rests near (or past) the top or bottom of that band.
+            const edge = () => {
+                const [top, bottom] = band();
+                const dy = y < top + 40 ? -10 : y > bottom - 40 ? 10 : 0;
+                if (dy) { window.scrollBy(0, dy); place(); }
+                raf = requestAnimationFrame(edge);
+            };
+            raf = requestAnimationFrame(edge);
+            const move = ev => { x = ev.clientX; y = ev.clientY; place(); };
+            const up = () => {
+                cancelAnimationFrame(raf);
+                h.removeEventListener('pointermove', move);
+                h.removeEventListener('pointerup', up);
+                h.removeEventListener('pointercancel', up);
+                item.classList.remove('dragging');
+                if (siblings(item).map(x => x.dataset.sortId).join() !== before) done(item);
+            };
+            h.addEventListener('pointermove', move);
+            h.addEventListener('pointerup', up);
+            h.addEventListener('pointercancel', up);
+        });
+        h.addEventListener('keydown', e => {
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+            e.preventDefault();
+            const sib = siblings(item), i = sib.indexOf(item), j = e.key === 'ArrowUp' ? i - 1 : i + 1;
+            if (j < 0 || j >= sib.length) return;
+            item.parentNode.insertBefore(item, e.key === 'ArrowUp' ? sib[j] : sib[j].nextSibling);
+            h.focus();
+            done(item);
+        });
+    });
 }
 
 function renderListPage(db, l, el) {
     const pr = listProgress(db, new Date())[l.id];
     const pct = pr.total ? Math.round(pr.done / pr.total * 100) : 0;
-    const row = n => `
-            <div class="name-row">
+    const row = (n, i, arr) => `
+            <div class="name-row" data-sort-id="${n.id}">
                 <div class="prayer-content"><div class="prayer-text">${esc(n.text)}</div><div class="prayer-meta">${esc(nameWhen(l, n))}</div></div>
                 <button type="button" class="more-btn" aria-label="Options for ${esc(n.text)}" onclick="openListNameMenu(${l.id}, ${n.id})">⋯</button>
+                ${arr.length > 1 ? `<div class="drag-handle" role="button" tabindex="0" aria-label="Drag to move ${esc(n.text)}">≡</div>` : ''}
             </div>`;
     const secs = listSections(l);
     const loose = l.names.filter(n => !n.section);
@@ -124,6 +199,15 @@ function renderListPage(db, l, el) {
         </div>
         ${body}
         <button type="button" class="link-btn danger" onclick="deleteList(${l.id})">Delete this list</button>`;
+    // Reorder names within their own group (loose names, or one sub-list).
+    el.querySelectorAll('.group-card').forEach(card => makeSortable(card, ids => {
+        const db = getDB(), list = db.lists.find(x => x.id === l.id);
+        if (!list) return;
+        const moved = ids.map(id => list.names.find(n => String(n.id) === id));
+        let k = 0;
+        list.names = list.names.map(n => ids.includes(String(n.id)) ? moved[k++] : n);
+        saveDB(db);
+    }));
 }
 
 // Ask for a sub-list name; then(name) runs with a fresh, trimmed, non-empty name.

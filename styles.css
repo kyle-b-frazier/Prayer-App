@@ -149,6 +149,13 @@ svg { flex: none; }
 .list-cards { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
 .list-card { display: flex; flex-direction: column; gap: 8px; width: 100%; text-align: left; color: var(--text-color); cursor: pointer; }
 .list-card:hover { border-color: var(--gold); }
+.list-card-wrap { position: relative; }
+.list-card-wrap .list-card { padding-right: 46px; }
+.list-card-wrap > .drag-handle { position: absolute; top: 0; right: 0; bottom: 0; width: 44px; display: grid; place-items: center; }
+.list-card-wrap.dragging .list-card, .name-row.dragging { opacity: 0.5; background: var(--sand); }
+.name-row .drag-handle { width: 32px; height: 40px; display: grid; place-items: center; }
+.drag-handle:focus-visible { outline: 2px solid var(--gold); border-radius: 8px; }
+.hint-small { font-size: 0.8rem; color: var(--muted); text-align: center; margin: 10px 0 0; }
 .list-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .list-card-name { font-size: 1.05rem; font-weight: 700; }
 .list-card-rhythm { display: flex; align-items: center; gap: 6px; font-size: 0.84rem; color: var(--soft-green); }
