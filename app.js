@@ -380,7 +380,7 @@ function applyPendingPoint(p) {
     const lead = a && (b ? a.score - b.score : 1);
     if (a && ((a.score >= 0.75 && lead >= 0.12) || (a.score >= 0.6 && lead >= 0.2))) return put(a);
     const close = hits.filter(h => h.score >= 0.35).slice(0, 4);
-    showModal(close.length ? `Who is “${p.text}” for?` : `I couldn't find “${p.who}”. Add “${p.text}” as its own prayer?`, [
+    showModal(close.length ? `I couldn't find “${p.who}” exactly. Did you mean one of these? (for “${p.text}”)` : `I couldn't find “${p.who}”. Add “${p.text}” as its own prayer?`, [
         ...close.map(h => ({ text: `${h.text} · ${h.where}`, action: () => put(h) })),
         { text: close.length ? 'None of these: add it as its own prayer' : 'Add it', bg: close.length ? undefined : 'var(--gold)', color: close.length ? undefined : 'white', action: asOwn },
         { text: 'Cancel', isCancel: true, action: () => {} }
