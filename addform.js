@@ -49,7 +49,8 @@ function addDefaults() {
         days: [weekDays.indexOf(currentDay)], autoCount: 1, daysNote: '',
         mMode: 'spread', occ: [], mDays: [], mNote: '', mRepeat: true, spreadN: 3,
         start: null, end: null, untilEnd: null, calMonth: new Date(now.getFullYear(), now.getMonth(), 1),
-        date: '', yearly: false
+        date: '', yearly: false,
+        list: '', listSec: '', listRhythm: 'month', newListName: '', newListCad: 'month'
     };
 }
 
@@ -91,8 +92,29 @@ function renderAdd() {
     const wide = wideAdd.matches;
     const extra = [];
     if (F.point && F.point.group) extra.push(`<label class="ap-toggle"><input type="checkbox" id="apAllDays" ${F.allDays ? 'checked' : ''} onchange="F.allDays=this.checked"> Add to every day of this Special prayer</label>`);
-    if (F.mode === 'new' && !F.point && !F.move) extra.push(`<button type="button" class="ap-link" onclick="closeAdd(); openListForm()">Lots of names? Add a whole list at once →</button>`);
+    const canList = F.mode === 'new' && !F.point && !F.move;
+    if (canList) {
+        const lists = getDB().lists;
+        extra.push(`<div class="ap-listpick"><label class="ap-q" for="apList">Add to a list</label>
+            <select id="apList" onchange="apSetList(this.value)">
+                <option value="">No list, schedule it on its own</option>
+                ${lists.map(l => `<option value="${l.id}" ${String(F.list) === String(l.id) ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
+                <option value="new" ${F.list === 'new' ? 'selected' : ''}>+ New list…</option>
+            </select></div>`);
+        if (!F.list) extra.push(`<button type="button" class="ap-link" onclick="closeAdd(); openListForm()">Lots of names? Add a whole list at once →</button>`);
+    }
     document.getElementById('addExtra').innerHTML = extra.join('');
+    document.getElementById('addHowLabel').style.display = canList && F.list === 'new' ? 'none' : '';
+    if (canList && F.list) {
+        // Going into a list: the list's rhythm applies, so the "How often" tiles step aside.
+        const opts = document.getElementById('addOpts');
+        opts.className = 'ap-opts';
+        opts.innerHTML = '';
+        document.getElementById('addBody').innerHTML = `<div class="ap-tile-body">${listPanel()}</div>`;
+        document.getElementById('addSide').innerHTML = '';
+        renderAddSummary();
+        return;
+    }
     const kinds = F.kinds.filter(([k]) => !F.allowed || F.allowed.includes(k));
     const opts = document.getElementById('addOpts');
     const body = document.getElementById('addBody');
@@ -121,6 +143,64 @@ function renderAdd() {
     const kind = F.kinds.find(([k]) => k === F.kind);
     document.getElementById('addSide').innerHTML = wide ? `<div class="ap-side-title">${F.point ? kind[1] : (KIND_TITLES[F.kind] || kind[1])}</div><div class="ap-side-body">${addBody(F.kind)}</div>` : '';
     renderAddSummary();
+}
+
+// ---- Adding a prayer to a list ----
+function apSetList(v) {
+    F.list = v === 'new' ? 'new' : v ? Number(v) : '';
+    F.listSec = '';
+    renderAdd();
+    if (v === 'new') { const el = document.getElementById('apNewList'); if (el) el.focus(); }
+}
+function apSeg(field, opts, cls = '') {
+    return `<div class="ap-seg ${cls}">${opts.map(([v, label]) => `<button type="button" class="${F[field] === v ? 'on' : ''}" aria-pressed="${F[field] === v}" onclick="F.${field}='${v}'; renderAdd()">${label}</button>`).join('')}</div>`;
+}
+function addList() { return F && typeof F.list === 'number' ? getDB().lists.find(l => l.id === F.list) : null; }
+function listPanel() {
+    const rhythm = `<span class="ap-q ap-q-small">How often for this one?</span>${apSeg('listRhythm', RHYTHM_OPTS, 'c4')}`;
+    if (F.list === 'new') return `
+        <label class="ap-q ap-q-small" for="apNewList">New list's name</label>
+        <input type="text" id="apNewList" class="lf-input" placeholder="e.g. Neighbors" value="${esc(F.newListName)}" oninput="F.newListName=this.value; renderAddSummary()">
+        <span class="ap-q ap-q-small">Pray for each one</span>${apSeg('newListCad', CADENCE_OPTS, 'c5')}
+        ${F.newListCad === 'each' ? rhythm : ''}
+        <p class="ap-hint">Add more names to it later from the Lists tab.</p>`;
+    const l = addList();
+    if (!l) return '';
+    const secs = listSections(l);
+    return `
+        <p class="ap-list-rhythm">${svg('repeat')}${esc(describeList(l))} · ${esc(countText(l))}</p>
+        ${secs.length ? `<label class="ap-q ap-q-small" for="apListSec">Sub-list</label>
+            <select id="apListSec" onchange="F.listSec=this.value; renderAddSummary()"><option value="">None</option>${secs.map(s =>
+                `<option ${F.listSec === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
+        ${l.cadence === 'each' ? rhythm : ''}`;
+}
+function listSchedule() {
+    if (F.list === 'new') {
+        if (!F.newListName.trim()) return { ok: false, text: "Name the new list." };
+        const how = F.newListCad === 'each' ? rhythmLabels[F.listRhythm].toLowerCase() : cadenceLabels[F.newListCad].replace(/^Each /, '');
+        return { ok: true, text: `in a new list, ${F.newListName.trim()}: ${how}.` };
+    }
+    const l = addList();
+    if (!l) return { ok: false, text: 'Pick a list.' };
+    const how = l.cadence === 'each' ? rhythmLabels[F.listRhythm].toLowerCase() : cadenceLabels[l.cadence].replace(/^Each /, '');
+    return { ok: true, text: `with ${l.name}${F.listSec ? ' › ' + F.listSec : ''}: ${how}.` };
+}
+function saveToList(db, text) {
+    const t = new Date();
+    let l;
+    if (F.list === 'new') {
+        l = { id: Date.now(), name: F.newListName.trim(), cadence: F.newListCad, order: 'balanced', skip: [], start: dateKey(t), assigned: {}, sections: [], names: [] };
+        db.lists.push(l);
+    } else l = db.lists.find(x => x.id === F.list);
+    if (!l) return null;
+    const n = { id: Date.now() + 1, text };
+    if (F.list !== 'new') n.added = dateKey(t);   // joins mid-month, so it comes up this month
+    if (F.listSec) n.section = F.listSec;
+    if (l.cadence === 'each') n.cadence = F.listRhythm;
+    l.names.push(n);
+    assignWeekly(db, l, false);
+    if (listHasMonthly(l) && (F.list === 'new' || (l.assigned || {})[monthKey(t)])) assignList(db, l, t.getFullYear(), t.getMonth(), t.getDate(), true);
+    return l;
 }
 
 // Where a "few times a month" prayer would land this month, from today, without saving anything.
@@ -375,7 +455,7 @@ function addSchedule() {
 function renderAddSummary() {
     if (!F) return;
     const text = document.getElementById('prayerInput').value.trim();
-    const sc = addSchedule();
+    const sc = F.list && !F.point ? listSchedule() : addSchedule();
     const ready = !!(sc.ok && text);
     const name = text.length > 40 ? text.slice(0, 38) + '…' : text;
     const el = document.getElementById('addSummary');
@@ -417,8 +497,16 @@ function saveMonthly(db, text, subs) {
 
 function saveNewPrayer() {
     const text = document.getElementById('prayerInput').value.trim();
-    if (!F || !text || !addSchedule().ok) return;
+    if (!F || !text) return;
     const db = getDB();
+    if (F.list && !F.point && !F.move) {
+        if (!listSchedule().ok) return;
+        const l = saveToList(db, text);
+        if (!l) return;
+        saveDB(db); closeAdd(); refreshAll(); showToast(`Added to ${l.name}`);
+        return;
+    }
+    if (!addSchedule().ok) return;
     if (F.point) {
         savePoint(db, text);
         saveDB(db); closeAdd(); refreshAll(); showToast('Point added');

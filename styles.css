@@ -318,6 +318,11 @@ body.sheet-open { overflow: hidden; }
 .ap-strip span.past { opacity: 0.4; }
 .ap-link { background: none; border: none; color: var(--gold-text); font-weight: 700; font-size: 0.88rem; padding: 4px 0; min-height: 40px; cursor: pointer; text-align: left; }
 .ap-seg.c4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ap-listpick { margin-top: 14px; }
+.ap-listpick select, .ap-tile-body select { width: 100%; height: 44px; border: 1px solid var(--sand); border-radius: 11px; background: var(--card-bg); color: var(--text-color); font: inherit; font-size: 0.95rem; padding: 0 10px; margin-top: 6px; }
+.ap-q-small { display: block; margin: 14px 0 6px; font-size: 0.72rem; }
+.ap-list-rhythm { display: flex; align-items: center; gap: 6px; color: var(--soft-green); font-size: 0.9rem; margin: 2px 0 4px; }
+.ap-list-rhythm svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
 .ap-seg.c5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .ap-seg.c5 button { font-size: 0.78rem; padding: 8px 2px; }
 .lf-rhythms { display: flex; flex-direction: column; margin-top: 10px; background: var(--card-bg); border: 1px solid var(--sand); border-radius: 11px; padding: 8px 12px 4px; }

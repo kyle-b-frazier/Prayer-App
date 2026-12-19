@@ -273,13 +273,13 @@
         let due = listDue(list, year, month);
         const twice = n => nameCadence(list, n) === 'twice';
         // The month a list starts: begin at the normal pace instead of squeezing every name into the days left.
-        // (Twice-a-month names just start with whichever half is left.)
+        // (Twice-a-month names just start with whichever half is left, and names added later (name.added) come up right away.)
         if (list.start && list.start.slice(0, 7) === mk) {
             const startDay = Number(list.start.slice(8));
             const left = all.filter(d => d.getDate() >= startDay).length;
-            const rest = due.filter(n => !twice(n));
+            const rest = due.filter(n => !twice(n) && !n.added);
             const keep = new Set(rest.slice(0, Math.ceil(rest.length * left / Math.max(1, all.length))));
-            due = due.filter(n => twice(n) || keep.has(n));
+            due = due.filter(n => twice(n) || n.added || keep.has(n));
         }
         const slots = [];
         [[[[1, 15], [16, dim]], due.filter(twice)], [[[1, dim]], due.filter(n => !twice(n))]].forEach(([windows, names]) => windows.forEach(([a, b]) => {

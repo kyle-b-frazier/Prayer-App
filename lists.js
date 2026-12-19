@@ -527,14 +527,15 @@ function saveListForm() {
         list = db.lists.find(x => x.id === LF.id);
         if (!list) return closeListForm();
         // Keep each name's id (and so its days) when its text is unchanged.
+        const today = dateKey(t);
         const used = new Set(), base = Date.now();
         list.names = names.map((x, i) => {
             const hit = list.names.find(n => n.text === x.text && !used.has(n.id));
             if (hit) { used.add(hit.id); return withSection(hit, x.section); }
-            return withSection({ id: base + i + 1, text: x.text }, x.section);
+            return withSection({ id: base + i + 1, text: x.text, added: today }, x.section);
         });
         // A name whose rhythm changed is placed afresh from today on.
-        const today = dateKey(t), before = new Map(list.names.map(n => [n.id, nameCadence(list, n)]));
+        const before = new Map(list.names.map(n => [n.id, nameCadence(list, n)]));
         list.sections = sections;
         const changed = list.cadence !== LF.cadence || (list.order || 'balanced') !== LF.order ||
             JSON.stringify((list.skip || []).slice().sort()) !== JSON.stringify(LF.skip.slice().sort());

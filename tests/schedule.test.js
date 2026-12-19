@@ -332,3 +332,17 @@ test('switching a name from weekly to monthly drops its weekday', () => {
     S.assignList(db, l, 2027, 0, 1);
     assert.equal(l.assigned['2027-01'][10].length, 1);
 });
+
+test('a name added to a list in its first month still comes up that month', () => {
+    const db = emptyDB();
+    const names = Array.from({ length: 10 }, (_, i) => ({ id: i + 1, text: 'N' + i }));
+    const l = { id: 1, name: 'L', cadence: 'month', skip: [], start: '2027-01-20', assigned: {}, names };
+    db.lists = [l];
+    S.assignList(db, l, 2027, 0, 20);
+    const before = Object.keys(l.assigned['2027-01']).length;
+    assert.ok(before < 10, 'first month is paced');
+    l.names.push({ id: 99, text: 'New', added: '2027-01-22' });
+    S.assignList(db, l, 2027, 0, 22, true);
+    assert.ok(l.assigned['2027-01'][99], 'the newcomer gets a date this month');
+    assert.equal(Object.keys(l.assigned['2027-01']).length, before + 1, 'nobody else is pulled in');
+});
