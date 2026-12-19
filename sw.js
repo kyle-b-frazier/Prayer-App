@@ -1,6 +1,6 @@
 // Network-first for the app's own files (so updates always arrive), falling back
 // to the cache when offline. Fonts and the Firebase SDK are cached as they load.
-const CACHE = 'prayers-v8';
+const CACHE = 'prayers-v9';
 const CORE = ['./', 'index.html', 'styles.css', 'app.js', 'addform.js', 'schedule.js', 'lists.js', 'firebase.js', 'icon.ico', 'icon-192.png', 'apple-touch-icon.png', 'manifest.webmanifest'];
 const CACHED_HOSTS = ['www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
@@ -25,7 +25,8 @@ self.addEventListener('fetch', e => {
         const cache = await caches.open(CACHE);
         try {
             const res = await fetch(req, sameOrigin ? { cache: 'no-cache' } : undefined);
-            if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone());
+            // Links like ?add=… (from the Siri Shortcut) aren't kept as copies of the page.
+            if (res && (res.ok || res.type === 'opaque') && !(sameOrigin && url.search)) cache.put(req, res.clone());
             return res;
         } catch (err) {
             const hit = await cache.match(req, { ignoreSearch: sameOrigin });

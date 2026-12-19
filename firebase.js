@@ -61,8 +61,10 @@ onAuthStateChanged(auth, (user) => {
                 }
                 renderPrayers();
                 renderSpecialManager();
+                window.dataReady = true; if (window.onDataReady) window.onDataReady(true);
             } else {
                 statusMsg.innerText = "Cloud Empty";
+                window.dataReady = true; if (window.onDataReady) window.onDataReady(true);
             }
         }, (err) => {
             statusMsg.innerText = "Sync Error";
@@ -72,6 +74,7 @@ onAuthStateChanged(auth, (user) => {
         statusMsg.innerText = "Guest Mode";
         cloudDB = { Monday: [], Tuesday: [], Wednesday: [], Thursday: [], Friday: [], Saturday: [], Sunday: [], everyday: [] };
         renderPrayers();
+        window.dataReady = false; if (window.onDataReady) window.onDataReady(false);
     }
 });
 

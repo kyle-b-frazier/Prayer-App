@@ -274,6 +274,34 @@ function ensureSpreadAssignments(db, viewDate) {
 
 function viewedDate() { return parseDateKey(selDate); }
 
+// ---- Adding a prayer from a link (used by the Siri Shortcut) ----
+// ?add=Sam%27s%20surgery adds a "just for today" prayer; &date=YYYY-MM-DD picks another day.
+// It waits (in localStorage, so a sign-in can happen first) until your prayers have loaded, then is added once.
+(function takeAddFromLink() {
+    const q = new URLSearchParams(location.search);
+    const text = (q.get('add') || '').trim();
+    if (!text) return;
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') || '') ? q.get('date') : dateKey(new Date());
+    try { localStorage.setItem('pendingAdd', JSON.stringify({ text: text.slice(0, 500), date, at: Date.now() })); } catch (e) {}
+    history.replaceState(null, '', location.pathname + location.hash);   // so a reload doesn't add it again
+})();
+
+window.onDataReady = signedIn => {
+    let p = null;
+    try { p = JSON.parse(localStorage.getItem('pendingAdd') || 'null'); } catch (e) {}
+    if (!p || !p.text) return;
+    if (Date.now() - (p.at || 0) > 864e5) { localStorage.removeItem('pendingAdd'); return; }   // stale
+    if (!signedIn) { showToast(`Sign in (gear → Login) to add “${p.text}”`); return; }
+    localStorage.removeItem('pendingAdd');
+    const db = getDB();
+    db.monthly.push({ id: Date.now(), text: p.text, subs: [], rule: { type: 'date', date: p.date, yearly: false }, month: p.date.slice(0, 7), assigned: {} });
+    saveDB(db);
+    if (currentView !== 'today' || selDate !== p.date) { selDate = p.date; currentDay = weekDays[wdIndex(parseDateKey(p.date))]; showTab('today'); }
+    else renderPrayers();
+    showToast(p.date === dateKey(new Date()) ? `Added for today: ${p.text}` : `Added for ${shortDate(p.date)}: ${p.text}`);
+};
+if (window.dataReady !== undefined) setTimeout(() => window.onDataReady(window.dataReady), 0);   // data arrived before this script
+
 // The box at the top of Today: a prayer for the day being looked at only. It is a one-date prayer,
 // so it leaves Today by itself afterwards and stays on that date in the Month view.
 function quickAdd(e) {
