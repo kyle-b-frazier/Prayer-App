@@ -595,7 +595,8 @@ function openEditMonthly(id) {
     if (r.type === 'nth') Object.assign(o, { kind: r.occ.length * r.wds.length > 1 ? 'few' : 'monthly', mMode: 'set', occ: r.occ.slice(), mDays: r.wds.slice(), mRepeat: r.recurring !== false });
     else if (r.type === 'spread') Object.assign(o, { kind: r.count > 1 ? 'few' : 'monthly', mMode: 'spread', spreadN: Math.max(2, r.count), mRepeat: !!r.recurring });
     else if (r.type === 'range') Object.assign(o, { kind: 'range', start: r.start, end: r.end || r.start });
-    else Object.assign(o, { kind: 'date', date: r.date, yearly: !!r.yearly });
+    else if (r.type === 'date') Object.assign(o, { kind: 'date', date: r.date, yearly: !!r.yearly });
+    else Object.assign(o, { kind: 'date', date: r.dates ? r.dates.find(k => k >= dateKey(new Date())) || r.dates[0] : r.start || dateKey(new Date()), yearly: false });   // a spoken schedule: start from a date
     openAdd(o, m.text);
 }
 

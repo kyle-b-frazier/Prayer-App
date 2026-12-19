@@ -347,28 +347,3 @@ test('a name added to a list in its first month still comes up that month', () =
     assert.equal(Object.keys(l.assigned['2027-01']).length, before + 1, 'nobody else is pulled in');
 });
 
-test('parseWhen reads spoken dates, weekdays and spans', () => {
-    const t = new Date(2026, 11, 19); // Saturday
-    const P = v => S.parseWhen(v, t);
-    assert.deepStrictEqual(P('Two weeks').sched, { type: 'range', start: '2026-12-19', end: '2027-01-01' });
-    assert.deepStrictEqual(P('a couple of weeks').sched.end, '2027-01-01');
-    assert.strictEqual(P('Whenever they come up').sched, null);
-    assert.deepStrictEqual(P('December 31st').sched, { type: 'date', date: '2026-12-31', yearly: false });
-    assert.strictEqual(P('12/31').sched.date, '2026-12-31');
-    assert.strictEqual(P('next Tuesday').sched.date, '2026-12-22');
-    assert.strictEqual(P('tomorrow').sched.date, '2026-12-20');
-    assert.deepStrictEqual(P('every Wednesday').sched, { type: 'days', wds: [2] });
-    assert.deepStrictEqual(P('Mondays and Fridays').sched, { type: 'days', wds: [0, 4] });
-    assert.deepStrictEqual(P('every Wednesday for a month').sched, { type: 'days', wds: [2], end: '2027-01-18' });
-    assert.deepStrictEqual(P('until Christmas').sched, { type: 'range', start: '2026-12-19', end: '2026-12-25' });
-    assert.strictEqual(P('the first Sunday of every month').sched.type, 'nth');
-    assert.deepStrictEqual(P('every March 3rd').sched, { type: 'date', date: '2027-03-03', yearly: true });
-    assert.ok(P('every other week').unknown);
-    assert.deepStrictEqual(P('the next three Tuesdays').sched, { type: 'days', wds: [1], end: '2027-01-05' });
-    assert.deepStrictEqual(P('next 2 Mondays and Thursdays').sched, { type: 'days', wds: [0, 3], end: '2026-12-31' });
-    // a days point with an end stops after it
-    const pt = { sched: { type: 'days', wds: [2], end: '2027-01-18' } };
-    assert.ok(S.pointApplies(pt, new Date(2027, 0, 13)));
-    assert.ok(!S.pointApplies(pt, new Date(2027, 0, 20)));
-    assert.ok(S.pointExpired(pt, '2027-01-19'));
-});

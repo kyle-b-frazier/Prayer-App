@@ -239,6 +239,9 @@ function ensureSpreadAssignments(db, viewDate) {
     const before = db.monthly.length;
     const todayKey = dateKey(new Date());
     db.monthly = db.monthly.filter(m => {
+        if (m.rule.type === 'dates') return m.rule.dates.some(k => k >= todayKey);
+        if (m.rule.end && m.rule.end < todayKey) return false;
+        if (EXTRA_TYPES.includes(m.rule.type)) return true;
         if (m.rule.type === 'date') return m.rule.yearly || m.rule.date >= todayKey;
         if (m.rule.type === 'range') return (m.rule.end || m.rule.start) >= todayKey;
         if (m.rule.recurring !== false && (m.rule.type !== 'spread' || m.rule.recurring)) return true;
@@ -350,13 +353,15 @@ function addPointTo(db, target, text, w) {
 // A prayer of its own, scheduled by the spoken "when".
 function addOwnPrayer(db, text, w) {
     const today = dateKey(new Date()), month = today.slice(0, 7);
-    const r = w.sched || { type: 'date', date: today, yearly: false };
+    // "Until it's answered" with no one named: an everyday prayer until it's marked answered.
+    const r = w.sched || (w.ongoing ? { type: 'daily' } : { type: 'date', date: today, yearly: false });
     const id = Date.now();
+    const lasting = r.type === 'days' && !r.start && !r.end;
     if (r.type === 'daily') db.everyday.push({ id, text, subs: [] });
-    else if (r.type === 'days' && r.wds.length === 1) db[weekDays[r.wds[0]]].push({ id, text, subs: [] });
-    else if (r.type === 'days') r.wds.forEach(i => db[weekDays[i]].push({ id: id + Math.random(), groupId: id, text, subs: [], isSpecial: true }));
-    else db.monthly.push({ id, text, subs: [], month, assigned: {}, rule: r.type === 'nth' ? { type: 'nth', occ: r.occ, wds: r.wds, recurring: true } : r });
-    return w.sched ? w.label : 'today';
+    else if (lasting && r.wds.length === 1) db[weekDays[r.wds[0]]].push({ id, text, subs: [] });
+    else if (lasting) r.wds.forEach(i => db[weekDays[i]].push({ id: id + Math.random(), groupId: id, text, subs: [], isSpecial: true }));
+    else db.monthly.push({ id, text, subs: [], month, assigned: {}, rule: r.type === 'nth' ? Object.assign({ type: 'nth', occ: r.occ, wds: r.wds, recurring: true }, r.end ? { end: r.end } : {}) : r });
+    return w.sched ? w.label : w.ongoing ? 'every day until it’s answered' : 'today';
 }
 
 function applyPendingPoint(p) {
