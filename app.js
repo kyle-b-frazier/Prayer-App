@@ -246,7 +246,7 @@ function ensureSpreadAssignments(db, viewDate) {
     });
     if (db.monthly.length !== before) changed = true;
     // Scheduled points remove themselves once they can't come up again.
-    ['everyday', ...weekDays, 'monthly'].forEach(k => (db[k] || []).forEach(p => {
+    ['everyday', ...weekDays, 'monthly'].map(k => db[k] || []).concat(db.lists.map(l => l.names)).forEach(arr => arr.forEach(p => {
         if (!p.subs || !p.subs.some(s => pointExpired(s, todayKey))) return;
         p.subs = p.subs.filter(s => !pointExpired(s, todayKey));
         changed = true;
@@ -376,6 +376,14 @@ function deletePrayerRequest(dayKey, id, groupId = null) {
 function deleteSub(dk, pi, si) {
     const db = getDB();
     const snap = snapshotNow();
+    if (dk === 'list') {
+        const n = db.lists.flatMap(l => l.names).find(x => x.id === pi);
+        if (!n) return;
+        n.subs = (n.subs || []).filter(s => s.id !== si);
+        commitWithUndo(db, snap, 'Point deleted');
+        renderCurrent();
+        return;
+    }
     const p = db[dk].find(x => x.id === pi);
     if (!p) return;
     const subTxt = p.subs.find(s => s.id === si).text;

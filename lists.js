@@ -7,6 +7,18 @@ let LF = null;           // list form state while the sheet is open
 
 const CADENCE_OPTS = [['week', 'Weekly'], ['month', 'Monthly'], ['twice', '2× a month'], ['quarter', 'Quarterly']];
 
+// People groups for the sorting page: [key, list name, column label, cadence].
+// Anyone in no group stays in "Everyone else", once a month.
+const PEOPLE_GROUPS = [
+    ['coworker', 'Coworkers', 'Co&shy;worker', 'month'],
+    ['friend', 'Friends', 'Friend', 'month'],
+    ['bestie', 'Besties', 'Besties', 'week'],
+    ['resident', 'Residents', 'Resi&shy;dent', 'month'],
+    ['fellowship', 'Fellowship Church', 'Fellow&shy;ship', 'month']
+];
+const OTHER_GROUP = ['other', 'Everyone else', '', 'month'];
+let sortRows = [];   // names on the sorting page, in the order shown
+
 function progressText(pr) { return pr.total ? `${pr.done} of ${pr.total} ${pr.label}` : `None ${pr.label}`; }
 
 // Give names that have no day yet a place, without moving anyone else.
@@ -39,6 +51,7 @@ function renderLists() {
     const db = getDB();
     ensureSpreadAssignments(db, new Date());
     const el = document.getElementById('listsSection');
+    if (openListId === 'sort') return renderSortPage(db, el);
     const list = openListId ? db.lists.find(l => l.id === openListId) : null;
     if (openListId && !list) openListId = null;
     if (list) return renderListPage(db, list, el);
@@ -54,9 +67,13 @@ function renderLists() {
             <span class="list-card-progress"><span class="progress-track"><span class="progress-fill gold" style="width:${pct}%"></span></span><span class="prayer-meta">${progressText(pr)}</span></span>
         </button>`;
     }).join('');
+    const toSort = sortPeople(db).length;
     el.innerHTML = `
         <p class="intro">Groups of names the app spreads across the month for you: church families, missionaries, friends far away.</p>
-        <button type="button" class="btn-primary" onclick="openListForm()">+ New list</button>
+        <div class="btn-row top">
+            <button type="button" class="btn-primary" onclick="openListForm()">+ New list</button>
+            ${toSort ? `<button type="button" class="btn-outline" onclick="showLists('sort')">Sort people into groups</button>` : ''}
+        </div>
         <div class="list-cards">${cards || '<p class="empty">No lists yet. Paste in a list of names and choose how often to pray for each one.</p>'}</div>
         ${scheduledListHtml(db)}`;
 }
@@ -73,6 +90,7 @@ function renderListPage(db, l, el) {
             <div class="btn-row">
                 <button type="button" class="btn-outline small" onclick="openListForm(${l.id})">Edit list</button>
                 <button type="button" class="btn-outline small" onclick="openListForm(${l.id}, true)">Add names</button>
+                ${l.group ? `<button type="button" class="btn-outline small" onclick="showLists('sort')">Sort into groups</button>` : ''}
             </div>
         </div>
         <div class="group-card">
@@ -83,6 +101,100 @@ function renderListPage(db, l, el) {
             </div>`).join('') || '<p class="empty">No names yet.</p>'}
         </div>
         <button type="button" class="link-btn danger" onclick="deleteList(${l.id})">Delete this list</button>`;
+}
+
+// ---- Sorting people into groups ----
+
+function groupDef(g) { return PEOPLE_GROUPS.concat([OTHER_GROUP]).find(x => x[0] === g); }
+
+function groupList(db, g, create) {
+    let l = db.lists.find(x => x.group === g);
+    if (!l && create) {
+        const def = groupDef(g), t = new Date();
+        // Starts on the 1st so everyone in it comes up this month (these people were already being prayed for).
+        l = { id: Date.now(), name: def[1], group: g, cadence: def[3], order: 'balanced', skip: [],
+              start: dateKey(new Date(t.getFullYear(), t.getMonth(), 1)), assigned: {}, names: [] };
+        db.lists.push(l);
+    }
+    return l;
+}
+
+// Everyone in a group list (or Everyone else), once each, A–Z: [{ text, groups: Set }].
+function sortPeople(db) {
+    const map = new Map();
+    db.lists.filter(l => l.group).forEach(l => l.names.forEach(n => {
+        if (!map.has(n.text)) map.set(n.text, new Set());
+        if (l.group !== 'other') map.get(n.text).add(l.group);
+    }));
+    return [...map].map(([text, groups]) => ({ text, groups })).sort((a, b) => a.text.localeCompare(b.text));
+}
+
+function renderSortPage(db, el) {
+    const people = sortPeople(db);
+    sortRows = people.map(p => p.text);
+    const counts = PEOPLE_GROUPS.map(([g]) => people.filter(p => p.groups.has(g)).length);
+    const rest = people.filter(p => !p.groups.size).length;
+    el.innerHTML = `
+        <button type="button" class="link-btn back" onclick="showLists()">${svg('left')} All lists</button>
+        <div class="card list-page-head">
+            <h2>Sort people into groups</h2>
+            <p class="prayer-meta">Check the groups each person belongs to. Besties come up once a week; Coworkers, Friends, Residents and Fellowship Church once a month. Anyone left unchecked stays in Everyone else, once a month.</p>
+            <p class="prayer-meta">${PEOPLE_GROUPS.map(([, name], i) => `${name} ${counts[i]}`).join(' · ')} · Everyone else ${rest}</p>
+        </div>
+        <div class="sort-table" role="table" aria-label="People and their groups">
+            <div class="sort-row sort-head" role="row">
+                <span role="columnheader">${people.length} people</span>
+                ${PEOPLE_GROUPS.map(([, , label]) => `<span role="columnheader">${label}</span>`).join('')}
+            </div>
+            ${people.map((p, i) => `
+            <div class="sort-row" role="row">
+                <span class="sort-name" role="cell">${esc(p.text)}</span>
+                ${PEOPLE_GROUPS.map(([g, name]) => `<label class="sort-cell" role="cell"><input type="checkbox" ${p.groups.has(g) ? 'checked' : ''} onchange="sortToggle(${i}, '${g}')" aria-label="${esc(p.text)}: ${name}"></label>`).join('')}
+            </div>`).join('')}
+        </div>`;
+    const head = document.querySelector('.app-head');
+    el.style.setProperty('--head-h', head.offsetHeight + 'px');
+}
+
+function sortToggle(i, g) {
+    const text = sortRows[i];
+    if (text === undefined) return;
+    const db = getDB();
+    const target = groupList(db, g, true);
+    const inTarget = target.names.find(n => n.text === text);
+    if (inTarget) {
+        target.names = target.names.filter(n => n !== inTarget);
+        const elsewhere = db.lists.some(l => l.group && l.group !== 'other' && l.names.some(n => n.text === text));
+        if (!elsewhere) {
+            const other = groupList(db, 'other', true);
+            if (!other.names.some(n => n.text === text)) {
+                delete inTarget.wd;
+                other.names.push(inTarget);
+                placeNewNames(db, other);
+            }
+        }
+    } else {
+        const other = groupList(db, 'other', false);
+        const fromOther = other && other.names.find(n => n.text === text);
+        let name;
+        if (fromOther) {
+            other.names = other.names.filter(n => n !== fromOther);
+            name = fromOther;
+        } else {
+            // Already in another group: add a copy with its own id, so checking one off doesn't check the other.
+            const src = db.lists.filter(l => l.group).map(l => l.names.find(n => n.text === text)).find(Boolean);
+            name = { id: Date.now() + Math.random(), text };
+            if (src && src.subs && src.subs.length) name.subs = JSON.parse(JSON.stringify(src.subs));
+        }
+        delete name.wd;
+        target.names.push(name);
+        placeNewNames(db, target);
+    }
+    db.lists = db.lists.filter(l => !l.group || l.names.length);   // drop group lists that emptied
+    saveDB(db);
+    const y = window.scrollY;
+    renderLists();
+    window.scrollTo(0, y);
 }
 
 function deleteList(id) {
