@@ -40,7 +40,8 @@ test('spread picks the least-loaded days, earliest on ties', () => {
     const picks = m.assigned['2026-10'];
     assert.strictEqual(picks.length, 3);
     assert.ok(picks.every(k => S.wdIndex(S.parseDateKey(k)) !== 0));
-    assert.deepStrictEqual(picks, ['2026-10-01', '2026-10-02', '2026-10-03']);
+    // One in each third of the month.
+    assert.ok(picks[0] <= '2026-10-10' && picks[1] > '2026-10-10' && picks[1] <= '2026-10-20' && picks[2] > '2026-10-20');
 });
 
 test('spread respects fromDay and never exceeds available days', () => {
@@ -57,7 +58,7 @@ test('spread balances against other monthly items', () => {
     const m = { rule: { type: 'spread', count: 1 } };
     db.monthly.push(m);
     S.assignSpread(db, m, 2026, 9, 1);
-    assert.strictEqual(m.assigned['2026-10'][0], '2026-10-02');
+    assert.notStrictEqual(m.assigned['2026-10'][0], '2026-10-01');
 });
 
 test('leastLoadedWeekdays picks the emptiest weekdays, Monday first on ties', () => {
@@ -159,4 +160,129 @@ test("'until' points show on the prayer's usual days only and never bring it up 
     assert.ok(!S.pointExpired(pt, '2026-11-22'));
     assert.ok(S.pointExpired(pt, '2026-11-23'));
     assert.strictEqual(S.describePoint(pt.sched), 'Until Nov 22');
+});
+
+// ---- Prayer lists ----
+const mkList = (n, extra) => Object.assign({ id: 1, name: 'L', cadence: 'month', order: 'balanced', skip: [], assigned: {},
+    names: Array.from({ length: n }, (_, i) => ({ id: 100 + i, text: 'N' + i })) }, extra);
+const datesOf = l => Object.values(l.assigned['2027-01'] || {}).flat();
+
+test('monthly list: every name gets one date, about one a day', () => {
+    const db = emptyDB(); const l = mkList(28); db.lists = [l];
+    S.assignList(db, l, 2027, 0, 1);
+    const a = l.assigned['2027-01'];
+    assert.strictEqual(Object.keys(a).length, 28);
+    assert.ok(Object.values(a).every(x => x.length === 1));
+    assert.strictEqual(new Set(datesOf(l)).size, 28);   // no doubling up with 31 days available
+});
+
+test('monthly list respects skipped weekdays', () => {
+    const db = emptyDB(); const l = mkList(20, { skip: [6] }); db.lists = [l];
+    S.assignList(db, l, 2027, 0, 1);
+    assert.ok(datesOf(l).every(k => S.wdIndex(S.parseDateKey(k)) !== 6));
+});
+
+test('twice-a-month list: one date in each half', () => {
+    const db = emptyDB(); const l = mkList(5, { cadence: 'twice' }); db.lists = [l];
+    S.assignList(db, l, 2027, 0, 1);
+    Object.values(l.assigned['2027-01']).forEach(ks => {
+        assert.strictEqual(ks.length, 2);
+        assert.ok(Number(ks[0].slice(8)) <= 15 && Number(ks[1].slice(8)) >= 16);
+    });
+});
+
+test('quarterly list: each name comes up once in three months', () => {
+    const l = mkList(9, { cadence: 'quarter' });
+    const seen = [0, 1, 2].flatMap(m => S.listDue(l, 2027, m).map(n => n.id));
+    assert.strictEqual(seen.length, 9);
+    assert.strictEqual(new Set(seen).size, 9);
+});
+
+test('in-order list spaces names evenly in list order', () => {
+    const db = emptyDB(); const l = mkList(4, { order: 'inOrder' }); db.lists = [l];
+    S.assignList(db, l, 2027, 0, 1);    // 31 days, 4 names
+    const a = l.assigned['2027-01'];
+    assert.deepStrictEqual([100, 101, 102, 103].map(id => a[id][0]), ['2027-01-01', '2027-01-08', '2027-01-16', '2027-01-24']);
+});
+
+test('list items show on their dates and count toward day load', () => {
+    const db = emptyDB(); const l = mkList(1); db.lists = [l];
+    S.assignList(db, l, 2027, 0, 1);
+    const k = l.assigned['2027-01'][100][0];
+    assert.strictEqual(S.listItemsOn(db, S.parseDateKey(k)).length, 1);
+    assert.strictEqual(S.dayLoad(db, S.parseDateKey(k)), 1);
+});
+
+test('a list started mid-month begins at its normal pace', () => {
+    const db = emptyDB(); const l = mkList(31, { start: '2027-01-17' }); db.lists = [l];
+    S.assignList(db, l, 2027, 0, 17);   // 15 of 31 days left
+    assert.strictEqual(Object.keys(l.assigned['2027-01']).length, 15);
+    assert.ok(datesOf(l).every(k => k >= '2027-01-17'));
+});
+
+test('keepFuture only fills in names without a date', () => {
+    const db = emptyDB(); const l = mkList(3); db.lists = [l];
+    S.assignList(db, l, 2027, 0, 1);
+    const before = JSON.stringify(l.assigned['2027-01']);
+    l.names.push({ id: 999, text: 'New' });
+    S.assignList(db, l, 2027, 0, 10, true);
+    const a = l.assigned['2027-01'];
+    assert.strictEqual(JSON.stringify({ 100: a[100], 101: a[101], 102: a[102] }), before);
+    assert.ok(a[999][0] >= '2027-01-10');
+});
+
+test('weekly list puts names on the lightest weekdays', () => {
+    const db = emptyDB(); db.Monday = [{}, {}];
+    const l = mkList(6, { cadence: 'week' }); db.lists = [l];
+    S.assignWeekly(db, l, true);
+    assert.ok(l.names.every(n => n.wd !== 0));
+    assert.strictEqual(new Set(l.names.map(n => n.wd)).size, 6);
+    assert.strictEqual(S.listItemsOn(db, d(2027, 1, 5)).length, 1);   // a Tuesday
+});
+
+test('spread keeps its earlier dates when re-spread from mid-month', () => {
+    const db = emptyDB();
+    const m = { rule: { type: 'spread', count: 3 }, assigned: { '2027-01': ['2027-01-02', '2027-01-20', '2027-01-25'] } };
+    db.monthly.push(m);
+    S.assignSpread(db, m, 2027, 0, 10);
+    const a = m.assigned['2027-01'];
+    assert.strictEqual(a.length, 3);
+    assert.strictEqual(a[0], '2027-01-02');
+});
+
+test('evenOutMonth evens out an uneven month and keeps past dates', () => {
+    const db = emptyDB(); const l = mkList(10); db.lists = [l];
+    // Everything piled onto the 20th and 21st, one already past on the 3rd.
+    l.assigned['2027-01'] = { 100: ['2027-01-03'] };
+    l.names.slice(1).forEach((n, i) => { l.assigned['2027-01'][n.id] = [i % 2 ? '2027-01-20' : '2027-01-21']; });
+    S.evenOutMonth(db, 2027, 0, 10);
+    const a = l.assigned['2027-01'];
+    assert.deepStrictEqual(a[100], ['2027-01-03']);
+    const later = Object.values(a).flat().filter(k => k >= '2027-01-10');
+    assert.strictEqual(new Set(later).size, 9);
+});
+
+test('spread with no other prayers lands evenly through the month', () => {
+    const db = emptyDB();
+    const m = { rule: { type: 'spread', count: 3 } };
+    db.monthly.push(m);
+    S.assignSpread(db, m, 2027, 0, 1);
+    const days = m.assigned['2027-01'].map(k => Number(k.slice(8)));
+    assert.ok(days[1] - days[0] >= 8 && days[2] - days[1] >= 8, days.join(','));
+});
+
+test('balanced list fills one name per day before doubling up, even around busy weekdays', () => {
+    const db = emptyDB(); db.Monday = [{}]; db.Saturday = [{}];
+    const l = mkList(28); db.lists = [l];
+    S.assignList(db, l, 2027, 0, 1);
+    const per = {};
+    datesOf(l).forEach(k => { per[k] = (per[k] || 0) + 1; });
+    assert.ok(Object.values(per).every(n => n === 1));
+});
+
+test('weekly list names never show before the list started', () => {
+    const db = emptyDB(); const l = mkList(7, { cadence: 'week', start: '2027-01-10' }); db.lists = [l];
+    S.assignWeekly(db, l, true);
+    assert.strictEqual(S.listItemsOn(db, d(2027, 1, 5)).length, 0);
+    assert.strictEqual(S.listItemsOn(db, d(2027, 1, 12)).length, 1);
 });

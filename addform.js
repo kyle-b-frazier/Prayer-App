@@ -4,12 +4,14 @@
 // Desktop: a dialog with the choices on the left and the chosen option's settings on the right.
 
 const ADD_KINDS = [
-    ['daily', 'Every day', 'Family, your church, things you never want to skip'],
-    ['days', 'Certain days a week', 'One day or several, e.g. every Sunday'],
-    ['monthly', 'Monthly', 'e.g. the 1st Tuesday, or 3 times a month'],
-    ['range', 'Schedule on Calendar', 'A trip, an illness, a hard season'],
-    ['date', 'On one date', 'A surgery, an interview, a birthday']
+    ['daily', 'Every day', 'Always'],
+    ['days', 'Weekly', 'Pick weekdays'],
+    ['few', 'Few × a month', 'Spread out'],
+    ['monthly', 'Monthly', 'Once a month'],
+    ['range', 'For a season', 'Date to date'],
+    ['date', 'One date', 'Surgery, birthday']
 ];
+const KIND_TITLES = { few: 'A few times a month', monthly: 'Once a month', range: 'For a season', date: 'On one date', days: 'Certain days each week', daily: 'Every day' };
 // Choices when adding a point to an existing prayer.
 function pointKinds(name, usual) {
     const short = name.length <= 18 ? name : 'this prayer';
@@ -42,10 +44,10 @@ let F = null;   // form state while the sheet is open
 function addDefaults() {
     const now = new Date();
     return {
-        kind: 'days', kinds: ADD_KINDS, allowed: null, point: null, allDays: true,
+        kind: 'monthly', kinds: ADD_KINDS, allowed: null, point: null, allDays: true,
         mode: 'new', editId: null, move: null, title: 'New Prayer', saveLabel: 'Add Prayer',
         days: [weekDays.indexOf(currentDay)], autoCount: 1, daysNote: '',
-        mMode: 'set', occ: [], mDays: [], mNote: '', mRepeat: true, spreadN: 3,
+        mMode: 'spread', occ: [], mDays: [], mNote: '', mRepeat: true, spreadN: 3,
         start: null, end: null, untilEnd: null, calMonth: new Date(now.getFullYear(), now.getMonth(), 1),
         date: '', yearly: false
     };
@@ -58,9 +60,9 @@ function openAdd(opts = {}, text = '') {
     document.getElementById('addSaveBtn').innerText = F.saveLabel;
     const input = document.getElementById('prayerInput');
     input.value = text;
-    input.placeholder = F.point ? 'e.g. Surgery on Thursday' : 'e.g. Sam, safe travels';
+    input.placeholder = F.point ? 'e.g. Surgery on Thursday' : 'e.g. Pastor’s Sunday sermon';
     document.getElementById('addTextLabel').innerText = F.point ? `New point for ${F.point.name}` : 'Who or what are you praying for?';
-    document.getElementById('addHowLabel').innerText = F.point ? 'When should it come up?' : 'How often should it come up?';
+    document.getElementById('addHowLabel').innerText = F.point ? 'When should it come up?' : 'How often?';
     document.getElementById('addOverlay').hidden = false;
     document.body.classList.add('sheet-open');
     document.getElementById('addScroll').scrollTop = 0;
@@ -74,14 +76,39 @@ function closeAdd() {
     document.body.classList.remove('sheet-open');
 }
 
-function setAddKind(k) { F.kind = k; renderAdd(); }
+function setAddKind(k) {
+    F.kind = k;
+    if (k === 'few' && F.spreadN < 2) F.spreadN = 3;
+    renderAdd();
+}
+
+// Monthly and few-times-a-month share one form; "monthly" is the once-a-month version.
+function isMonthlyKind(k) { return k === 'monthly' || k === 'few'; }
+function spreadCount() { return F.kind === 'monthly' ? 1 : F.spreadN; }
 
 function renderAdd() {
     if (!F) return;
     const wide = wideAdd.matches;
-    document.getElementById('addExtra').innerHTML = F.point && F.point.group ?
-        `<label class="ap-toggle"><input type="checkbox" id="apAllDays" ${F.allDays ? 'checked' : ''} onchange="F.allDays=this.checked"> Add to every day of this Special prayer</label>` : '';
-    document.getElementById('addOpts').innerHTML = F.kinds.filter(([k]) => !F.allowed || F.allowed.includes(k)).map(([k, title, sub]) => `
+    const extra = [];
+    if (F.point && F.point.group) extra.push(`<label class="ap-toggle"><input type="checkbox" id="apAllDays" ${F.allDays ? 'checked' : ''} onchange="F.allDays=this.checked"> Add to every day of this Special prayer</label>`);
+    if (F.mode === 'new' && !F.point && !F.move) extra.push(`<button type="button" class="ap-link" onclick="closeAdd(); openListForm()">Lots of names? Add a whole list at once →</button>`);
+    document.getElementById('addExtra').innerHTML = extra.join('');
+    const kinds = F.kinds.filter(([k]) => !F.allowed || F.allowed.includes(k));
+    const opts = document.getElementById('addOpts');
+    const body = document.getElementById('addBody');
+    if (!F.point) {
+        // New or edited prayer: a grid of tiles, the chosen one's settings below (phone) or beside (desktop).
+        opts.className = 'ap-tiles' + (kinds.length < 3 ? ' c2' : '');
+        opts.innerHTML = kinds.map(([k, title, sub]) => `
+            <button type="button" class="ap-tile ${F.kind === k ? 'on' : ''}" aria-pressed="${F.kind === k}" onclick="setAddKind('${k}')">
+                <b>${title}</b><small>${sub}</small>
+            </button>`).join('');
+        body.innerHTML = wide ? '' : `<div class="ap-tile-body">${addBody(F.kind)}</div>`;
+    } else {
+        // A point on an existing prayer: the longer list of choices.
+        opts.className = 'ap-opts';
+        body.innerHTML = '';
+        opts.innerHTML = kinds.map(([k, title, sub]) => `
         <div class="ap-opt ${F.kind === k ? 'on' : ''}">
             <button type="button" class="ap-opt-row" aria-pressed="${F.kind === k}" onclick="setAddKind('${k}')">
                 <svg class="ap-ic" viewBox="0 0 24 24" aria-hidden="true">${ADD_ICONS[k]}</svg>
@@ -90,9 +117,29 @@ function renderAdd() {
             </button>
             ${!wide && F.kind === k ? `<div class="ap-opt-body">${addBody(k)}</div>` : ''}
         </div>`).join('');
+    }
     const kind = F.kinds.find(([k]) => k === F.kind);
-    document.getElementById('addSide').innerHTML = wide ? `<div class="ap-side-title">${kind[1]}</div><div class="ap-side-body">${addBody(F.kind)}</div>` : '';
+    document.getElementById('addSide').innerHTML = wide ? `<div class="ap-side-title">${F.point ? kind[1] : (KIND_TITLES[F.kind] || kind[1])}</div><div class="ap-side-body">${addBody(F.kind)}</div>` : '';
     renderAddSummary();
+}
+
+// Where a "few times a month" prayer would land this month, from today, without saving anything.
+function previewSpread(n) {
+    const sim = JSON.parse(JSON.stringify(getDB()));
+    if (F.mode === 'editMonthly') sim.monthly = sim.monthly.filter(m => m.id !== F.editId);
+    const t = new Date(), m = { rule: { type: 'spread', count: n } };
+    assignSpread(sim, m, t.getFullYear(), t.getMonth(), t.getDate());
+    return m.assigned[monthKey(t)] || [];
+}
+
+function spreadStrip(picks) {
+    const t = new Date(), dim = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+    let cells = '';
+    for (let day = 1; day <= dim; day++) {
+        const k = dateKey(new Date(t.getFullYear(), t.getMonth(), day));
+        cells += `<span class="${picks.includes(k) ? 'on' : ''} ${day < t.getDate() ? 'past' : ''}">${day}</span>`;
+    }
+    return `<div><span class="ap-hint">This month it lands on</span><div class="ap-strip">${cells}</div></div>`;
 }
 
 function apChip(on, label, sub, onclick) {
@@ -110,7 +157,7 @@ function apStepper(value, field, min, max, label) {
 // Prayers already on each weekday (everyday + that day's list), ignoring the group being edited.
 function addDayCounts() {
     const db = getDB();
-    return weekDays.map(d => db.everyday.length + db[d].filter(p => !(F.mode === 'editGroup' && p.groupId === F.editId)).length);
+    return weekDays.map((d, i) => db.everyday.length + db[d].filter(p => !(F.mode === 'editGroup' && p.groupId === F.editId)).length + weeklyListLoad(db, i));
 }
 
 function addBody(kind) {
@@ -131,23 +178,26 @@ function addBody(kind) {
             </div>
             ${F.daysNote ? `<p class="ap-note">${esc(F.daysNote)}</p>` : ''}`;
     }
-    if (kind === 'monthly') return `
-        ${F.point ? '' : `<div class="ap-seg">
-            <button type="button" class="${F.mMode === 'set' ? 'on' : ''}" onclick="F.mMode='set';renderAdd()">On a set day</button>
-            <button type="button" class="${F.mMode === 'spread' ? 'on' : ''}" onclick="F.mMode='spread';renderAdd()">A few times, anywhere</button>
-        </div>`}
-        ${F.mMode === 'set' ? `
+    if (isMonthlyKind(kind)) {
+        const few = kind === 'few';
+        const seg = F.point ? '' : `<div class="ap-seg">
+            <button type="button" class="${F.mMode === 'spread' ? 'on' : ''}" onclick="F.mMode='spread';renderAdd()">${few ? 'Pick lightest days' : 'Pick lightest day'}</button>
+            <button type="button" class="${F.mMode === 'set' ? 'on' : ''}" onclick="F.mMode='set';renderAdd()">${few ? "I'll choose" : 'Same day each month'}</button>
+        </div>`;
+        const stepper = few && F.mMode === 'spread' ? `
+            <div class="ap-row"><span class="ap-row-label">Times a month</span>${apStepper(F.spreadN, 'spreadN', 2, 31, 'Times a month')}</div>` : '';
+        const set = `
             <div><span class="ap-q">Which week?</span>
             <div class="ap-chips c5">${occLabels.map(([n, l]) => apChip(F.occ.includes(n), l, OCC_HINTS[n], `apToggle('occ', ${n})`)).join('')}</div></div>
             <div><span class="ap-q">Which day?</span>
             <div class="ap-chips c7">${weekDays.map((d, i) => apChip(F.mDays.includes(i), d.substring(0, 3), undefined, `apToggle('mDays', ${i})`)).join('')}</div></div>
             <div class="ap-auto"><button type="button" class="ap-ghost" onclick="apAutoMonthly()">Choose the least busy day</button></div>
-            ${F.mNote ? `<p class="ap-note">${esc(F.mNote)}</p>` : ''}` : `
-            <div class="ap-auto">
-                ${apStepper(F.spreadN, 'spreadN', 1, 31, 'Times a month')}
-                <span class="ap-hint" style="flex:1; min-width:12em;">times a month, on the days with the fewest prayers. You can move them later in Calendar.</span>
-            </div>`}
+            ${F.mNote ? `<p class="ap-note">${esc(F.mNote)}</p>` : ''}`;
+        const spread = `${spreadStrip(previewSpread(spreadCount()))}
+            <p class="ap-hint">Each month is spread fresh onto your lightest days. You can move a date from the Month tab.</p>`;
+        return `${seg}${stepper}${F.mMode === 'set' || F.point ? set : spread}
         <label class="ap-toggle"><input type="checkbox" id="apRepeat" ${F.mRepeat ? 'checked' : ''} onchange="F.mRepeat=this.checked;renderAdd()"> Repeat every month</label>`;
+    }
     if (kind === 'until') {
         const y = F.calMonth.getFullYear(), mo = F.calMonth.getMonth(), dim = new Date(y, mo + 1, 0).getDate();
         const todayKey = dateKey(new Date());
@@ -285,8 +335,13 @@ function addSchedule() {
         if (!F.days.length) return { ok: false, text: 'Pick at least one day.' };
         return { ok: true, text: `every ${listJoin(F.days.slice().sort().map(i => weekDays[i]))}.` };
     }
-    if (F.kind === 'monthly') {
-        if (F.mMode === 'spread') return { ok: true, text: `${F.spreadN} ${F.spreadN === 1 ? 'time' : 'times'} ${F.mRepeat ? 'every month' : 'this month'}, on your lightest days.` };
+    if (isMonthlyKind(F.kind)) {
+        if (F.mMode === 'spread' && !F.point) {
+            const n = spreadCount();
+            const picks = previewSpread(n);
+            return { ok: true, text: `${n === 1 ? 'once' : n + ' times'} ${F.mRepeat ? 'a month' : 'this month'}, on your lightest ${n === 1 ? 'day' : 'days'}.`,
+                     next: picks.length ? 'Next: ' + picks.map(shortDate).join(' · ') : (F.mRepeat ? 'No days left this month; it starts next month.' : 'No days left this month.') };
+        }
         if (!F.occ.length) return { ok: false, text: 'Pick which week of the month.' };
         if (!F.mDays.length) return { ok: false, text: 'Pick a day, or let the app choose the least busy one.' };
         const occ = occLabels.filter(([n]) => F.occ.includes(n)).map(([, l]) => l === 'Last' ? 'last' : l);
@@ -347,8 +402,8 @@ function saveGroupEdit(db, groupId, dayNames, text) {
 
 function saveMonthly(db, text, subs) {
     let rule;
-    if (F.kind === 'monthly' && F.mMode === 'set') rule = { type: 'nth', occ: F.occ.slice(), wds: F.mDays.slice(), recurring: F.mRepeat };
-    else if (F.kind === 'monthly') rule = { type: 'spread', count: F.spreadN, recurring: F.mRepeat };
+    if (isMonthlyKind(F.kind) && F.mMode === 'set') rule = { type: 'nth', occ: F.occ.slice(), wds: F.mDays.slice(), recurring: F.mRepeat };
+    else if (isMonthlyKind(F.kind)) rule = { type: 'spread', count: spreadCount(), recurring: F.mRepeat };
     else if (F.kind === 'range') rule = { type: 'range', start: F.start, end: F.end || F.start };
     else rule = { type: 'date', date: F.date, yearly: F.yearly };
     const now = new Date();
@@ -418,7 +473,7 @@ function addSub(dayKey, id) {
         : dayKey === 'monthly' ? { monthlyId: id }
         : p.groupId ? { wds: weekDays.map((d, i) => db[d].some(x => x.groupId === p.groupId) ? i : -1).filter(i => i > -1) }
         : { wds: [weekDays.indexOf(dayKey)] };
-    openAdd({ kind: 'always', kinds: pointKinds(p.text, usual), point: { key: dayKey, id, name: p.text, usual, group: !!(p.isSpecial && p.groupId) },
+    openAdd({ kind: 'always', mMode: 'set', kinds: pointKinds(p.text, usual), point: { key: dayKey, id, name: p.text, usual, group: !!(p.isSpecial && p.groupId) },
               title: 'Add a Point', saveLabel: 'Add Point' });
 }
 
@@ -436,9 +491,9 @@ function openEditMonthly(id) {
     const m = getDB().monthly.find(x => x.id === id);
     if (!m) return;
     const r = m.rule;
-    const o = { allowed: ['monthly', 'range', 'date'], mode: 'editMonthly', editId: id, title: 'Change Schedule', saveLabel: 'Save Changes' };
-    if (r.type === 'nth') Object.assign(o, { kind: 'monthly', mMode: 'set', occ: r.occ.slice(), mDays: r.wds.slice(), mRepeat: r.recurring !== false });
-    else if (r.type === 'spread') Object.assign(o, { kind: 'monthly', mMode: 'spread', spreadN: r.count, mRepeat: !!r.recurring });
+    const o = { allowed: ['few', 'monthly', 'range', 'date'], mode: 'editMonthly', editId: id, title: 'Change Schedule', saveLabel: 'Save Changes' };
+    if (r.type === 'nth') Object.assign(o, { kind: r.occ.length * r.wds.length > 1 ? 'few' : 'monthly', mMode: 'set', occ: r.occ.slice(), mDays: r.wds.slice(), mRepeat: r.recurring !== false });
+    else if (r.type === 'spread') Object.assign(o, { kind: r.count > 1 ? 'few' : 'monthly', mMode: 'spread', spreadN: Math.max(2, r.count), mRepeat: !!r.recurring });
     else if (r.type === 'range') Object.assign(o, { kind: 'range', start: r.start, end: r.end || r.start });
     else Object.assign(o, { kind: 'date', date: r.date, yearly: !!r.yearly });
     openAdd(o, m.text);

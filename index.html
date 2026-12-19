@@ -20,44 +20,54 @@
     <script src="schedule.js" defer></script>
     <script src="app.js" defer></script>
     <script src="addform.js" defer></script>
+    <script src="lists.js" defer></script>
 </head>
 <body>
 
-    <div id="toast" class="toast"></div>
+    <div id="toast" class="toast" role="status"></div>
 
-    <div class="bottom-nav">
-        <div class="sync-indicator" id="syncStatus">Initializing...</div>
-        <div class="nav-row">
-            <button class="floating-btn" id="googleLoginBtn" onclick="handleAuth()">Login</button>
-            <button class="floating-btn btn-gold" onclick="openBackupMenu()">Backup</button>
-            <button class="floating-btn" id="themeBtn" onclick="toggleTheme()">Dark</button>
-        </div>
-    </div>
-
-    <div class="sticky-header" id="headerNav">
+    <header class="app-head">
         <div class="container">
-            <header><h1>Daily Prayers</h1></header>
-            <div class="day-selector" id="mainDaySelector"></div>
-        </div>
-    </div>
-
-    <div class="container">
-        <div class="main-layout">
-            <div class="left-column">
-                <div class="content-section" id="viewSection">
-                    <input type="search" id="searchBox" placeholder="Search all prayers..." oninput="onSearch(this.value)">
-                    <div id="progressLine"></div>
-                    <div id="prayerList"></div>
+            <div class="head-row">
+                <div class="head-title">
+                    <div class="head-kicker" id="headKicker"></div>
+                    <h1 id="headTitle">Daily Prayers</h1>
                 </div>
-                <div class="content-section" id="answeredSection" style="display:none;"></div>
-                <div class="content-section" id="calendarSection" style="display:none;"></div>
+                <div class="head-actions" id="headActions"></div>
             </div>
-            <div class="right-column">
-                <button class="nav-btn mode-btn active" id="viewModeBtn" onclick="showView()">View Prayers</button>
-                <button class="nav-btn special-btn" id="addModeBtn" onclick="openAdd()">+ Add Prayer</button>
-                <button class="nav-btn mode-btn" id="calendarBtn" onclick="showCalendar()">Calendar</button>
-                <button class="nav-btn mode-btn" id="answeredBtn" onclick="showAnswered()">Answered</button>
-            </div>
+            <div class="week-strip" id="weekStrip"></div>
+        </div>
+    </header>
+
+    <main class="container">
+        <section id="viewSection">
+            <input type="search" id="searchBox" placeholder="Search all prayers" aria-label="Search all prayers" oninput="onSearch(this.value)">
+            <div id="progressLine"></div>
+            <div id="prayerList"></div>
+        </section>
+        <section id="calendarSection" style="display:none;"></section>
+        <section id="listsSection" style="display:none;"></section>
+        <section id="answeredSection" style="display:none;"></section>
+    </main>
+
+    <nav class="tabbar" aria-label="Main">
+        <div class="tabbar-inner">
+            <button type="button" class="tab" id="tab-today" onclick="showTab('today')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Today</button>
+            <button type="button" class="tab" id="tab-month" onclick="showTab('month')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Month</button>
+            <button type="button" class="tab-add" onclick="openAdd()" aria-label="Add a prayer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button type="button" class="tab" id="tab-lists" onclick="showTab('lists')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Lists</button>
+            <button type="button" class="tab" id="tab-answered" onclick="showTab('answered')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-4.5-9.5-9A5.5 5.5 0 0 1 12 6a5.5 5.5 0 0 1 9.5 6c-2.5 4.5-9.5 9-9.5 9z"/></svg>Answered</button>
+        </div>
+    </nav>
+
+    <div class="modal-overlay" id="settingsOverlay" onclick="if (event.target === this) closeSettings()">
+        <div class="modal settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+            <h3 id="settingsTitle">Settings</h3>
+            <div class="sync-indicator" id="syncStatus">Initializing...</div>
+            <button class="nav-btn" id="googleLoginBtn" onclick="handleAuth()">Login</button>
+            <button class="nav-btn" onclick="closeSettings(); openBackupMenu()">Backup &amp; restore</button>
+            <button class="nav-btn" id="themeBtn" onclick="toggleTheme()">Dark</button>
+            <button class="nav-btn" onclick="closeSettings()">Close</button>
         </div>
     </div>
 
@@ -75,8 +85,9 @@
                     <label class="ap-q" id="addTextLabel" for="prayerInput">Who or what are you praying for?</label>
                     <textarea id="prayerInput" placeholder="e.g. Sam, safe travels"></textarea>
                     <div id="addExtra" class="ap-extra"></div>
-                    <span class="ap-q" id="addHowLabel">How often should it come up?</span>
+                    <span class="ap-q" id="addHowLabel">How often?</span>
                     <div class="ap-opts" id="addOpts"></div>
+                    <div id="addBody"></div>
                 </div>
                 <div class="ap-side" id="addSide"></div>
             </div>
@@ -87,9 +98,38 @@
         </div>
     </div>
 
+    <div class="ap-overlay" id="listOverlay" hidden>
+        <div class="ap-sheet lf-sheet" role="dialog" aria-modal="true" aria-labelledby="listTitle">
+            <div class="ap-head">
+                <div class="ap-grabber"></div>
+                <div class="ap-head-row">
+                    <h2 id="listTitle">New prayer list</h2>
+                    <button type="button" class="ap-cancel" onclick="closeListForm()">Cancel</button>
+                </div>
+            </div>
+            <div class="ap-scroll lf-scroll">
+                <label class="ap-q" for="lfName">List name</label>
+                <input type="text" id="lfName" class="lf-input" placeholder="e.g. Church families" oninput="renderListPreview()">
+                <label class="ap-q lf-names-label" for="lfNames"><span>Names, one per line</span><span id="lfCount"></span></label>
+                <textarea id="lfNames" placeholder="The Hendersons&#10;The Okafors&#10;Jim and Ruth Ellis" oninput="renderListPreview()"></textarea>
+                <p class="ap-hint lf-tip">Paste straight from a church directory or a note.</p>
+                <span class="ap-q">Pray for each one</span>
+                <div class="ap-seg c4" id="lfCadence"></div>
+                <span class="ap-q lf-gap">Which days</span>
+                <div class="ap-seg" id="lfOrder"></div>
+                <div class="lf-skip"><span class="ap-hint">Skip</span><div class="ap-chips c7" id="lfSkip"></div></div>
+                <div class="lf-preview" id="lfPreview"></div>
+            </div>
+            <div class="ap-foot">
+                <div class="ap-summary" id="lfSummary" aria-live="polite"></div>
+                <button type="button" class="ap-save" id="lfSaveBtn" onclick="saveListForm()">Create list</button>
+            </div>
+        </div>
+    </div>
+
     <div class="modal-overlay" id="modalOverlay">
         <div class="modal">
-            <h3 id="modalMsg" style="font-family: 'Cormorant Garamond', serif; margin-bottom: 20px;"></h3>
+            <h3 id="modalMsg"></h3>
             <div id="modalInputContainer"></div>
             <div class="modal-buttons" id="modalButtons"></div>
         </div>

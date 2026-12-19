@@ -20,17 +20,16 @@ function commitWithUndo(db, snap, msg) {
     showToast(msg, snap);
 }
 
-function refreshAll() {
-    renderPrayers();
-    if (document.getElementById('answeredSection').style.display !== 'none') renderAnswered();
-    if (document.getElementById('calendarSection').style.display !== 'none') renderCalendar();
-}
+function refreshAll() { renderCurrent(); }
 
 function esc(t) {
     return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-let currentDay = '';
+// The date being looked at on Today (YYYY-MM-DD) and its weekday name.
+let selDate = dateKey(new Date());
+let currentDay = weekDays[wdIndex(new Date())];
+let currentView = 'today';
 
 let draggedItem = null;
 
@@ -116,32 +115,121 @@ function showModal(msg, buttons, showInput = false, prefillValue = '') {
     overlay.style.display = 'flex';
 }
 
-function initDaySelector() {
-    const container = document.getElementById('mainDaySelector');
-    container.innerHTML = weekDays.map(d => `<button class="day-btn" id="btn-${d}" onclick="selectDay('${d}')">${d.substring(0,3)}</button>`).join('');
-    const todayIdx = new Date().getDay();
-    selectDay(weekDays[todayIdx === 0 ? 6 : todayIdx - 1]);
-}
+const ICONS = {
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+    left: '<path d="M15 18l-6-6 6-6"/>',
+    right: '<path d="M9 18l6-6-6-6"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    repeat: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/>',
+    scale: '<path d="M12 3v18M5 8h14M3 14l2-6 2 6a2 2 0 0 1-4 0zM17 14l2-6 2 6a2 2 0 0 1-4 0z"/>'
+};
+function svg(name) { return `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`; }
 
-function selectDay(day) {
-    currentDay = day;
-    document.querySelectorAll('.day-btn').forEach(b => b.classList.remove('active'));
-    document.getElementById('btn-' + day).classList.add('active');
+function isTodayKey(k) { return k === dateKey(new Date()); }
+
+function selectDate(k) {
+    selDate = k;
+    currentDay = weekDays[wdIndex(parseDateKey(k))];
     showView();
 }
 
-function hideExtraSections() {
-    document.getElementById('answeredSection').style.display = 'none';
-    document.getElementById('calendarSection').style.display = 'none';
+// Jump to the next date (from today) that falls on the given weekday.
+function selectDay(day) {
+    const t = new Date();
+    selectDate(dateKey(new Date(t.getFullYear(), t.getMonth(), t.getDate() + ((weekDays.indexOf(day) - wdIndex(t) + 7) % 7))));
 }
 
-function showView() {
-    hideExtraSections();
-    document.getElementById('viewSection').style.display = 'block';
-    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
-    document.getElementById('viewModeBtn').classList.add('active');
-    renderPrayers();
+function goToday() { selectDate(dateKey(new Date())); }
+
+function shiftWeek(delta) {
+    const d = parseDateKey(selDate);
+    selectDate(dateKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() + delta * 7)));
 }
+
+const SECTIONS = { today: 'viewSection', month: 'calendarSection', lists: 'listsSection', answered: 'answeredSection' };
+
+function hideExtraSections() {
+    Object.values(SECTIONS).forEach(id => { document.getElementById(id).style.display = 'none'; });
+}
+
+function showTab(view, arg) {
+    currentView = view;
+    hideExtraSections();
+    document.getElementById(SECTIONS[view]).style.display = 'block';
+    document.querySelectorAll('.tab').forEach(b => {
+        const on = b.id === 'tab-' + view;
+        b.classList.toggle('active', on);
+        if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    if (view === 'month' && !calMonth) { const n = new Date(); calMonth = new Date(n.getFullYear(), n.getMonth(), 1); }
+    if (view === 'lists') openListId = arg || null;
+    window.scrollTo(0, 0);
+    renderCurrent();
+}
+
+function showView() { showTab('today'); }
+function showCalendar() { calSelected = null; showTab('month'); }
+function showAnswered() { showTab('answered'); }
+function showLists(id) { showTab('lists', id); }
+
+function renderCurrent() {
+    renderHeader();
+    if (currentView === 'today') renderPrayers();
+    else if (currentView === 'month') renderCalendar();
+    else if (currentView === 'lists') renderLists();
+    else renderAnswered();
+}
+
+function renderHeader() {
+    const kicker = document.getElementById('headKicker');
+    const title = document.getElementById('headTitle');
+    const actions = document.getElementById('headActions');
+    const gear = `<button type="button" class="round-btn" onclick="openSettings()" aria-label="Settings">${svg('gear')}</button>`;
+    const strip = document.getElementById('weekStrip');
+    strip.innerHTML = '';
+    if (currentView === 'today') {
+        const d = viewedDate();
+        const otherYear = d.getFullYear() !== new Date().getFullYear();
+        kicker.innerText = (isTodayKey(selDate) ? 'Today · ' : '') + d.toLocaleDateString(undefined, { weekday: 'long' }) + (otherYear ? ' · ' + d.getFullYear() : '');
+        title.innerText = d.toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+        actions.innerHTML = (isTodayKey(selDate) ? '' : `<button type="button" class="pill-btn" onclick="goToday()">Today</button>`) + gear;
+        renderWeekStrip();
+    } else if (currentView === 'month') {
+        kicker.innerText = 'Month';
+        title.innerText = calMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+        actions.innerHTML = `<button type="button" class="round-btn" onclick="calNav(-1)" aria-label="Previous month">${svg('left')}</button>` +
+            `<button type="button" class="round-btn" onclick="calNav(1)" aria-label="Next month">${svg('right')}</button>`;
+    } else {
+        kicker.innerText = '';
+        title.innerText = currentView === 'lists' ? 'Prayer lists' : 'Answered';
+        actions.innerHTML = gear;
+    }
+}
+
+// The Monday-to-Sunday week around the selected date, with a bar for how full each day is.
+function renderWeekStrip() {
+    const db = getDB();
+    const sel = parseDateKey(selDate);
+    const mon = new Date(sel.getFullYear(), sel.getMonth(), sel.getDate() - wdIndex(sel));
+    const days = weekDays.map((_, i) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i));
+    const loads = days.map(d => dayLoad(db, d));
+    const max = Math.max(1, ...loads);
+    document.getElementById('weekStrip').innerHTML =
+        `<button type="button" class="week-nav" onclick="shiftWeek(-1)" aria-label="Previous week">${svg('left')}</button>` +
+        days.map((d, i) => {
+            const k = dateKey(d);
+            return `<button type="button" class="wk-day ${k === selDate ? 'sel' : ''} ${isTodayKey(k) ? 'today' : ''}" onclick="selectDate('${k}')"
+                aria-label="${esc(d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }))}, ${loads[i]} prayers" ${k === selDate ? 'aria-current="date"' : ''}>
+                <span class="dow">${esc(d.toLocaleDateString(undefined, { weekday: 'short' }))}</span>
+                <span class="num">${d.getDate()}</span>
+                <span class="bar" style="width:${Math.round(6 + 20 * loads[i] / max)}px"></span>
+            </button>`;
+        }).join('') +
+        `<button type="button" class="week-nav" onclick="shiftWeek(1)" aria-label="Next week">${svg('right')}</button>`;
+}
+
+function openSettings() { document.getElementById('settingsOverlay').style.display = 'flex'; }
+function closeSettings() { document.getElementById('settingsOverlay').style.display = 'none'; }
 
 // Fill in spread dates for the viewed month and drop finished one-offs.
 function ensureSpreadAssignments(db, viewDate) {
@@ -170,15 +258,23 @@ function ensureSpreadAssignments(db, viewDate) {
         assignSpread(db, m, viewDate.getFullYear(), viewDate.getMonth(), 1);
         changed = true;
     });
+    // Prayer lists: spread each list over the month the first time it is looked at.
+    const oldest = monthKey(new Date(new Date().getFullYear(), new Date().getMonth() - 2, 1));
+    db.lists.forEach(l => {
+        if (l.cadence === 'week') {
+            if (l.names.some(n => n.wd === undefined)) { assignWeekly(db, l, false); changed = true; }
+            return;
+        }
+        l.assigned = l.assigned || {};
+        Object.keys(l.assigned).forEach(k => { if (k < oldest) { delete l.assigned[k]; changed = true; } });
+        if (mk < nowKey || l.assigned[mk] || mk < (l.start || '').slice(0, 7)) return;
+        assignList(db, l, viewDate.getFullYear(), viewDate.getMonth(), mk === nowKey ? new Date().getDate() : 1);
+        changed = true;
+    });
     if (changed) saveDB(db);
 }
 
-function viewedDate() {
-    const today = new Date();
-    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    d.setDate(d.getDate() + ((weekDays.indexOf(currentDay) - wdIndex(today) + 7) % 7));
-    return d;
-}
+function viewedDate() { return parseDateKey(selDate); }
 
 function removeMoveSource(db, src) {
     if (src.groupId) weekDays.forEach(d => db[d] = db[d].filter(p => p.groupId !== src.groupId));
@@ -302,81 +398,123 @@ function deleteSub(dk, pi, si) {
     }
 }
 
+// How far along each list is: { [listId]: { done, total, label } }.
+// Weekly lists count the Monday-to-Sunday week of date d; the others count d's month.
+function listProgress(db, d) {
+    const out = {};
+    db.lists.forEach(l => { out[l.id] = { done: 0, total: 0, label: l.cadence === 'week' ? 'this week' : 'this month' }; });
+    const y = d.getFullYear(), mo = d.getMonth(), dim = new Date(y, mo + 1, 0).getDate();
+    const mon = new Date(y, mo, d.getDate() - wdIndex(d));
+    const weekKeys = new Set(weekDays.map((_, i) => dateKey(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i))));
+    const prayed = new Set(db.prayed);
+    const days = new Map();
+    for (let day = 1; day <= dim; day++) days.set(dateKey(new Date(y, mo, day)), new Date(y, mo, day));
+    weekKeys.forEach(k => days.set(k, parseDateKey(k)));
+    days.forEach((dd, k) => {
+        const inMonth = k.slice(0, 7) === monthKey(d);
+        listItemsOn(db, dd).forEach(({ list, name }) => {
+            if (list.cadence === 'week' ? !weekKeys.has(k) : !inMonth) return;
+            out[list.id].total++;
+            if (prayed.has(`${k}:${name.id}`)) out[list.id].done++;
+        });
+    });
+    return out;
+}
+
+function prayerRow(db, vKey, { p, key, only, meta, drag, menu }) {
+    const prayed = db.prayed.includes(`${vKey}:${p.id}`);
+    const vDate = parseDateKey(vKey);
+    const subsHtml = (only || p.subs || []).map(s => {
+        const on = pointApplies(s, vDate);
+        const tag = s.sched ? `<span class="sub-tag ${on ? 'on' : ''}">${esc(describePoint(s.sched))}</span>`
+            : s.date ? `<span class="sub-date">${esc(shortDate(s.date))}</span>` : '';
+        return `
+        <div class="sub-item ${s.sched && !on ? 'sub-off' : ''}">
+            <span class="sub-text">• ${esc(s.text)}${tag}</span>
+            <button class="icon-btn sub-delete" aria-label="Delete point" onclick="event.stopPropagation(); deleteSub('${key}', ${p.id}, ${s.id})">🗑</button>
+        </div>`;
+    }).join('');
+    const div = document.createElement('div');
+    div.className = `prayer-item ${p.isSpecial ? 'is-special-item' : ''} ${prayed ? 'prayed' : ''}`;
+    div.draggable = !!drag;
+    div.dataset.raw = JSON.stringify(p);
+    div.innerHTML = `
+        <button type="button" class="check" aria-pressed="${prayed}" aria-label="${prayed ? 'Prayed' : 'Mark as prayed'}" onclick="event.stopPropagation(); togglePrayed(${p.id})"><span>${svg('check')}</span></button>
+        <div class="prayer-content">
+            <div class="prayer-text">${esc(p.text)}</div>
+            ${meta ? `<div class="prayer-meta">${esc(meta)}</div>` : ''}
+            ${subsHtml ? `<div class="sub-list">${subsHtml}</div>` : ''}
+        </div>
+        <button type="button" class="more-btn" aria-label="Options for ${esc(p.text)}" onclick="event.stopPropagation(); ${menu}">⋯</button>
+        ${drag ? '<div class="drag-handle" aria-hidden="true">≡</div>' : ''}`;
+    if (drag) initDragAndTouchEvents(div, key);
+    return div;
+}
+
 function renderPrayers() {
+    if (currentView !== 'today') return;
+    renderHeader();
     const db = getDB();
     const listContainer = document.getElementById('prayerList');
+    if (document.getElementById('searchBox').value.trim()) return onSearch(document.getElementById('searchBox').value);
     listContainer.innerHTML = '';
 
     const vDate = viewedDate();
     ensureSpreadAssignments(db, vDate);
+    const vKey = dateKey(vDate);
     const monthlyToday = db.monthly.filter(m => monthlyApplies(m, vDate));
+    const progress = listProgress(db, vDate);
+    const specialDays = gId => weekDays.filter(d => db[d].some(x => x.groupId === gId)).map(d => d.substring(0, 3)).join(', ');
+    const own = (key, list, extra = {}) => list.map(p => Object.assign({ p, key }, extra));
+    const normal = (key, p) => `openPrayerMenu('${key}', ${p.id}, ${p.groupId || null})`;
 
-    const vLabel = vDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    const own = (key, list) => list.map(p => ({ p, key }));
     // Each item carries the list it lives in (key), so buttons act on the right prayer.
     const categories = [
-        { label: 'Everyday', key: 'everyday', drag: true, items: own('everyday', db.everyday) },
-        { label: 'Special Prayers', key: currentDay, drag: true, items: own(currentDay, db[currentDay].filter(p => p.isSpecial)) },
-        { label: `Scheduled · ${vLabel}`, key: 'monthly', drag: false, items: own('monthly', monthlyToday) },
-        { label: `Prayer points · ${vLabel}`, key: 'points', drag: false, items: surfacedPoints(db, vDate).map(x => ({ p: x.p, key: x.key, only: x.subs })) },
-        { label: currentDay, key: currentDay, drag: true, items: own(currentDay, db[currentDay].filter(p => !p.isSpecial)) }
+        { label: 'Every day', key: 'everyday', drag: true, items: own('everyday', db.everyday) },
+        { label: 'From your lists', key: 'lists', items: listItemsOn(db, vDate).map(({ list, name }) => ({
+            p: name, key: 'list', meta: `${list.name} · ${progress[list.id].done} of ${progress[list.id].total} ${progress[list.id].label}`,
+            menu: `openListNameMenu(${list.id}, ${name.id})` })) },
+        { label: 'This month', key: 'monthly', items: monthlyToday.filter(m => m.rule.type !== 'range').map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
+        { label: 'This season', key: 'monthly', items: monthlyToday.filter(m => m.rule.type === 'range').map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
+        { label: 'Prayer points', key: 'points', items: surfacedPoints(db, vDate).map(x => ({ p: x.p, key: x.key, only: x.subs })) },
+        { label: `${currentDay}s`, key: currentDay, drag: true, items: own(currentDay, db[currentDay].filter(p => !p.isSpecial)) },
+        { label: 'Several days a week', key: currentDay, drag: true, items: db[currentDay].filter(p => p.isSpecial).map(p => ({ p, key: currentDay, meta: specialDays(p.groupId) })) }
     ];
 
-    const vKey = dateKey(vDate);
     let total = 0, done = 0;
-
     categories.forEach(cat => {
-        if (cat.items.length === 0) return;
-
-        const groupDiv = document.createElement('div');
-        groupDiv.className = 'drag-container';
-        groupDiv.dataset.key = cat.key;
-        groupDiv.innerHTML = `<div class="prayer-group-title">${cat.label}</div>`;
-
-        cat.items.forEach(({ p, key, only }) => {
-            const pDiv = document.createElement('div');
-            const prayed = db.prayed.includes(`${vKey}:${p.id}`);
-            total++; if (prayed) done++;
-            pDiv.className = `prayer-item ${p.isSpecial ? 'is-special-item' : ''} ${prayed ? 'prayed' : ''}`;
-            pDiv.draggable = cat.drag;
-            pDiv.dataset.raw = JSON.stringify(p);
-
-            const subsHtml = (only || p.subs || []).map(s => {
-                const on = pointApplies(s, vDate);
-                const meta = s.sched ? `<span class="sub-tag ${on ? 'on' : ''}">${esc(describePoint(s.sched))}</span>`
-                    : s.date ? `<span class="sub-date">${esc(shortDate(s.date))}</span>` : '';
-                return `
-                <div class="sub-item ${s.sched && !on ? 'sub-off' : ''}">
-                    <span class="sub-text">• ${esc(s.text)}${meta}</span>
-                    <button class="icon-btn sub-delete" onclick="event.stopPropagation(); deleteSub('${key}', ${p.id}, ${s.id})">🗑</button>
-                </div>`;
-            }).join('');
-
-            pDiv.innerHTML = `
-                <div class="drag-handle" ${cat.drag ? '' : 'style="visibility:hidden"'}>≡</div>
-                <div class="prayer-content">
-                    <div class="prayer-header">
-                        <div class="prayer-text">${esc(p.text)}</div>
-                        <div class="prayer-actions">
-                            <button class="icon-btn check-btn" onclick="event.stopPropagation(); togglePrayed(${p.id})">${prayed ? '✔' : '○'}</button>
-                            <button class="icon-btn" title="Add a point" onclick="event.stopPropagation(); addSub('${key}', ${p.id})">➕</button>
-                            <button class="icon-btn" onclick="event.stopPropagation(); editPrayerRequest('${key}', ${p.id}, ${p.groupId})">✏️</button>
-                            <button class="icon-btn" onclick="event.stopPropagation(); openPrayerMenu('${key}', ${p.id}, ${p.groupId})">⋯</button>
-                        </div>
-                    </div>
-                    ${subsHtml ? `<div class="sub-list">${subsHtml}</div>` : ''}
-                </div>
-            `;
-            if (cat.drag) initDragAndTouchEvents(pDiv, key);
-            groupDiv.appendChild(pDiv);
+        if (!cat.items.length) return;
+        const head = document.createElement('div');
+        head.className = 'prayer-group-title';
+        head.innerHTML = `<span>${esc(cat.label)}</span><span>${cat.items.length}</span>`;
+        const card = document.createElement('div');
+        card.className = 'drag-container group-card';
+        card.dataset.key = cat.key;
+        cat.items.forEach(it => {
+            total++;
+            if (db.prayed.includes(`${vKey}:${it.p.id}`)) done++;
+            card.appendChild(prayerRow(db, vKey, Object.assign({ drag: cat.drag, menu: normal(it.key, it.p) }, it)));
         });
-        listContainer.appendChild(groupDiv);
+        listContainer.appendChild(head);
+        listContainer.appendChild(card);
     });
 
-    if (listContainer.innerHTML === '') {
-        listContainer.innerHTML = '<p style="text-align:center; padding:20px; opacity:0.5;">Empty.</p>';
+    const hasAny = db.everyday.length || db.monthly.length || db.lists.length || weekDays.some(d => db[d].length);
+    if (!total) {
+        listContainer.innerHTML = hasAny
+            ? '<p class="empty">Nothing on this day. Enjoy the quiet, or tap + to add a prayer.</p>'
+            : `<div class="welcome card">
+                <h2>Welcome</h2>
+                <p>Add the things you pray for every day, and the people you want to remember through the month.</p>
+                <button type="button" class="btn-primary" onclick="openAdd()">Add a prayer</button>
+                <button type="button" class="btn-outline" onclick="openListForm()">Start a prayer list</button>
+              </div>`;
     }
-    document.getElementById('progressLine').innerText = total ? `Prayed ${done} of ${total} · ${shortDate(vKey)}` : '';
+    document.getElementById('progressLine').innerHTML = total ? `
+        <div class="progress">
+            <div class="progress-track"><div class="progress-fill" style="width:${Math.round(done / total * 100)}%"></div></div>
+            <span class="progress-label">${done} of ${total} prayed</span>
+        </div>` : '';
 }
 
 function shortDate(k) {
@@ -396,7 +534,7 @@ function togglePrayed(id) {
 
 // The list of special and scheduled prayers lives under the Calendar.
 function renderSpecialManager() {
-    if (document.getElementById('calendarSection').style.display !== 'none') renderCalendar();
+    if (currentView !== 'today') renderCurrent();
 }
 
 function scheduledListHtml(db) {
@@ -416,19 +554,18 @@ function scheduledListHtml(db) {
         </div>`;
     const rows = [...groups].map(([gId, g]) => row(g.text, 'Special · ' + g.days.join(', '), `openEditGroupDays(${gId})`, `deletePrayerRequest('', 0, ${gId})`))
         .concat(db.monthly.map(m => row(m.text, describeRule(m), `openEditMonthly(${m.id})`, `deletePrayerRequest('monthly', ${m.id})`)));
-    return `<div class="pgrid-label" style="margin-top:22px;">Special &amp; scheduled prayers</div>` +
-        (rows.join('') || '<p style="font-size:0.85rem; opacity:0.6;">None yet. Add one with + Add Prayer.</p>');
+    return rows.length ? `<div class="section-label">Other repeating prayers</div><div class="group-card">${rows.join('')}</div>` : '';
 }
 
 function toggleTheme() {
     const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', t);
     localStorage.setItem('prayerTheme', t);
-    document.getElementById('themeBtn').innerText = t === 'dark' ? 'Light' : 'Dark';
+    document.getElementById('themeBtn').innerText = t === 'dark' ? 'Light mode' : 'Dark mode';
 }
 
 document.documentElement.setAttribute('data-theme', localStorage.getItem('prayerTheme') || 'light');
-initDaySelector();
+document.getElementById('themeBtn').innerText = document.documentElement.getAttribute('data-theme') === 'dark' ? 'Light mode' : 'Dark mode';
 
 
 // ---- Backups: one automatic local snapshot per day, plus import/restore ----
@@ -459,10 +596,10 @@ function restoreData(d) {
     window.snapshotBackup();
     const copy = JSON.parse(JSON.stringify(d));
     if (!Array.isArray(copy.monthly)) copy.monthly = [];
+    if (!Array.isArray(copy.lists)) copy.lists = [];
     replaceDB(copy);
     saveDB(copy);
-    renderPrayers();
-    renderSpecialManager();
+    renderCurrent();
 }
 
 function openBackupMenu() {
@@ -504,7 +641,12 @@ if ('serviceWorker' in navigator) {
 
 // ---- ⋯ menu ----
 function openPrayerMenu(dayKey, id, groupId) {
-    const opts = [{ text: "Mark as Answered", bg: 'var(--gold)', color: 'white', action: () => markAnswered(dayKey, id, groupId) }];
+    const later = fn => () => setTimeout(fn, 250);
+    const opts = [
+        { text: "Edit", action: later(() => editPrayerRequest(dayKey, id, groupId)) },
+        { text: "Add a point", action: later(() => addSub(dayKey, id)) },
+        { text: "Mark as Answered", bg: 'var(--gold)', color: 'white', action: () => markAnswered(dayKey, id, groupId) }
+    ];
     if (dayKey !== 'monthly') opts.push({ text: "Move to Another Group", action: () => setTimeout(() => movePrayer(dayKey, id, groupId), 250) });
     opts.push({ text: "Delete", bg: 'var(--terracotta)', color: 'white', action: () => setTimeout(() => deletePrayerRequest(dayKey, id, groupId), 250) });
     opts.push({ text: "Cancel", isCancel: true, action: () => {} });
@@ -542,7 +684,7 @@ function renderAnswered() {
     const db = getDB();
     const el = document.getElementById('answeredSection');
     const items = db.answered.slice().sort((x, y) => y.id - x.id);
-    el.innerHTML = `<h3 style="font-family: 'Cormorant Garamond', serif; margin-bottom:12px;">Answered Prayers (${items.length})</h3>` +
+    el.innerHTML = `<p class="intro">${items.length ? `${items.length} answered ${items.length === 1 ? 'prayer' : 'prayers'}. Thank God for each one.` : ''}</p>` +
         (items.map(p => `
             <div class="answered-item">
                 <div class="prayer-text">${esc(p.text)}</div>
@@ -552,18 +694,25 @@ function renderAnswered() {
                     <button class="icon-btn" onclick="restoreAnswered(${p.id})">↩ Restore</button>
                     <button class="icon-btn" onclick="deleteAnswered(${p.id})">🗑</button>
                 </div>
-            </div>`).join('') || '<p style="text-align:center; padding:20px; opacity:0.5;">None yet.</p>');
+            </div>`).join('') || '<p class="empty">None yet. When a prayer is answered, choose Mark as Answered from its ⋯ menu.</p>');
 }
 
 function restoreAnswered(id) {
     const db = getDB();
     const p = db.answered.find(x => x.id === id);
     if (!p) return;
-    const target = weekDays.includes(p.from) ? p.from : 'everyday';
-    db[target].push({ id: Date.now(), text: p.text, subs: p.subs || [] });
+    const list = String(p.from).startsWith('list:') ? db.lists.find(l => 'list:' + l.id === p.from) : null;
+    if (list) {
+        list.names.push({ id: Date.now(), text: p.text });
+        placeNewNames(db, list);
+    } else {
+        const target = weekDays.includes(p.from) ? p.from : 'everyday';
+        db[target].push({ id: Date.now(), text: p.text, subs: p.subs || [] });
+    }
     db.answered = db.answered.filter(x => x.id !== id);
     saveDB(db);
     renderAnswered();
+    showToast(list ? `Back on ${list.name}` : 'Restored');
 }
 
 function deleteAnswered(id) {
@@ -597,45 +746,38 @@ function onSearch(q) {
         } else hits.push({ p, label: d, day: d });
     }));
     db.monthly.filter(match).forEach(p => hits.push({ p, label: 'Monthly · ' + describeRule(p), day: null }));
+    db.lists.forEach(l => {
+        if (l.name.toLowerCase().includes(q)) hits.push({ p: { text: l.name }, label: 'Prayer list · ' + l.names.length + ' names', listId: l.id });
+        l.names.filter(match).forEach(n => hits.push({ p: n, label: 'In ' + l.name, listId: l.id }));
+    });
     db.answered.filter(match).forEach(p => hits.push({ p, label: 'Answered', day: null }));
     const list = document.getElementById('prayerList');
-    document.getElementById('progressLine').innerText = `${hits.length} result${hits.length === 1 ? '' : 's'}`;
-    list.innerHTML = hits.map((h, i) => `
-        <div class="prayer-item" style="cursor:pointer;" onclick="openSearchHit(${i})">
-            <div class="prayer-content"><div class="prayer-text">${esc(h.p.text)}</div>
-            <div style="font-size:0.75rem; opacity:0.6;">${esc(h.label)}</div></div>
-        </div>`).join('') || '<p style="text-align:center; padding:20px; opacity:0.5;">No matches.</p>';
+    document.getElementById('progressLine').innerHTML = `<div class="prayer-group-title"><span>${hits.length} result${hits.length === 1 ? '' : 's'}</span></div>`;
+    list.innerHTML = hits.length ? '<div class="group-card">' + hits.map((h, i) => `
+        <button type="button" class="hit-row" onclick="openSearchHit(${i})">
+            <span class="prayer-text">${esc(h.p.text)}</span>
+            <span class="prayer-meta">${esc(h.label)}</span>
+        </button>`).join('') + '</div>' : '<p class="empty">No matches.</p>';
     window.__hits = hits;
 }
 
 function openSearchHit(i) {
     const h = window.__hits[i];
     document.getElementById('searchBox').value = '';
-    if (h.day) selectDay(h.day);
+    if (h.listId) showLists(h.listId);
+    else if (h.day) selectDay(h.day);
     else if (h.label === 'Answered') showAnswered();
     else showView();
 }
 
-// ---- Calendar ----
+// ---- Month ----
 let calMonth = null;
-
-function showCalendar() {
-    if (!calMonth) { const n = new Date(); calMonth = new Date(n.getFullYear(), n.getMonth(), 1); }
-    document.getElementById('viewSection').style.display = 'none';
-    hideExtraSections();
-    document.getElementById('calendarSection').style.display = 'block';
-    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
-    document.getElementById('calendarBtn').classList.add('active');
-    calSelected = null;
-    renderCalendar();
-}
-
 let calSelected = null;
 
 function calNav(delta) {
     calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + delta, 1);
     calSelected = null;
-    renderCalendar();
+    renderCurrent();
 }
 
 function calPick(key) { calSelected = key; renderCalendar(); }
@@ -654,34 +796,91 @@ function pointsOn(db, d) {
     return out;
 }
 
+// The first day of the month that can still change (today in the current month, nothing in a past one).
+function monthFromDay(y, mo) {
+    const t = new Date();
+    if (y === t.getFullYear() && mo === t.getMonth()) return t.getDate();
+    return new Date(y, mo, 1) < t ? null : 1;
+}
+
 function renderCalendar() {
+    if (currentView !== 'month') return;
     const db = getDB();
     ensureSpreadAssignments(db, calMonth);
     const y = calMonth.getFullYear(), mo = calMonth.getMonth();
     const dim = new Date(y, mo + 1, 0).getDate();
     const todayKey = dateKey(new Date());
-    let cells = ['M','T','W','T','F','S','S'].map(x => `<div class="cal-dow">${x}</div>`).join('');
+    if (!calSelected || calSelected.slice(0, 7) !== monthKey(calMonth)) calSelected = todayKey.slice(0, 7) === monthKey(calMonth) ? todayKey : dateKey(calMonth);
+
+    const loads = [];
+    let cells = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<div class="cal-dow" aria-hidden="true">${x}</div>`).join('');
     for (let i = 0; i < wdIndex(calMonth); i++) cells += '<div class="cal-cell empty"></div>';
     for (let day = 1; day <= dim; day++) {
         const d = new Date(y, mo, day), k = dateKey(d);
-        const n = db.monthly.filter(m => monthlyApplies(m, d)).length + pointsOn(db, d).length;
-        cells += `<div class="cal-cell ${k === todayKey ? 'today' : ''} ${k === calSelected ? 'sel' : ''}" onclick="calPick('${k}')">${day}<div class="cal-dots">${n ? '● ' + n : ''}</div></div>`;
+        const total = dayLoad(db, d);
+        loads.push(total);
+        const extra = total - db.everyday.length;
+        const dots = extra > 5 ? `<i></i><b>${extra}</b>` : '<i></i>'.repeat(extra);
+        cells += `<button type="button" class="cal-cell ${k === todayKey ? 'today' : ''} ${k === calSelected ? 'sel' : ''} ${k < todayKey ? 'past' : ''}"
+            onclick="calPick('${k}')" aria-label="${esc(d.toLocaleDateString(undefined, { month: 'long', day: 'numeric' }))}, ${total} prayers" ${k === calSelected ? 'aria-current="date"' : ''}>
+            <span>${day}</span><span class="cal-dots">${dots}</span></button>`;
     }
-    let detail = '<p style="font-size:0.8rem; opacity:0.6; margin-top:12px;">Dots show scheduled prayers and prayer points. Tap a day for details.</p>';
-    if (calSelected) {
-        const d = parseDateKey(calSelected);
-        const items = db.monthly.filter(m => monthlyApplies(m, d));
-        const points = pointsOn(db, d);
-        const movable = db.monthly.filter(m => m.rule.type === 'spread' && !monthlyApplies(m, d) && ((m.assigned || {})[monthKey(d)] || []).length);
-        detail = `<div class="pgrid-label" style="margin-top:14px;">${esc(d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }))} · ${dayLoad(db, d)} ${dayLoad(db, d) === 1 ? "prayer" : "prayers"} total</div>` +
-            (items.map(m => `<div class="answered-item"><div class="prayer-text">${esc(m.text)}</div><div style="font-size:0.75rem; opacity:0.6;">${esc(describeRule(m))}</div></div>`).join('') || (points.length ? '' : '<p style="font-size:0.85rem; opacity:0.6;">Nothing scheduled on this day.</p>')) +
-            points.map(({ p, subs }) => `<div class="answered-item"><div class="prayer-text">${esc(p.text)}</div>${subs.map(x => `<div class="sub-text" style="font-size:1rem;">• ${esc(x.text)} <span class="sub-tag on">${esc(describePoint(x.sched))}</span></div>`).join('')}</div>`).join('') +
-            `<button class="nav-btn mode-btn" style="margin:8px 0;" onclick="addRangeFrom('${calSelected}')">+ Add a prayer for a date range starting here</button>` +
-            (movable.length ? `<div class="pgrid-label">Move a spread prayer here</div>` + movable.map(m => `<div class="answered-item" style="cursor:pointer;" onclick="moveSpreadHere(${m.id}, '${calSelected}')"><div class="prayer-text">${esc(m.text)}</div></div>`).join('') : '');
+
+    // How even the rest of the month is.
+    const from = monthFromDay(y, mo);
+    let balance = '';
+    if (from) {
+        const rest = loads.slice(from - 1);
+        const lo = Math.min(...rest), hi = Math.max(...rest);
+        const canEven = db.monthly.some(m => m.rule.type === 'spread' && (m.assigned || {})[monthKey(calMonth)]) ||
+            db.lists.some(l => l.cadence !== 'week' && l.order !== 'inOrder' && (l.assigned || {})[monthKey(calMonth)]);
+        const even = hi - lo <= 2;
+        balance = `
+            <div class="card balance">
+                <div class="balance-ic ${even ? '' : 'warn'}">${svg('scale')}</div>
+                <div class="balance-text">
+                    <div class="balance-title">${even ? 'Nicely balanced' : 'A little uneven'}</div>
+                    <div class="balance-sub">${lo === hi ? `Every day has ${lo} ${lo === 1 ? 'prayer' : 'prayers'}` : `Days have ${lo} to ${hi} prayers`}${from > 1 ? ' from today on' : ''}</div>
+                </div>
+                ${canEven ? `<button type="button" class="btn-outline small" onclick="evenOut()">Even out</button>` : ''}
+            </div>`;
     }
+
+    // The tapped day.
+    const d = parseDateKey(calSelected);
+    const items = listItemsOn(db, d).map(({ list, name }) => [name.text, list.name])
+        .concat(db.monthly.filter(m => monthlyApplies(m, d)).map(m => [m.text, describeRule(m)]))
+        .concat(pointsOn(db, d).map(({ p, subs }) => [p.text, subs.map(x => x.text).join(', ')]));
+    const weekly = db[weekDays[wdIndex(d)]].length;
+    const also = [db.everyday.length ? `${db.everyday.length} every day` : '', weekly ? `${weekly} on ${weekDays[wdIndex(d)]}s` : ''].filter(Boolean).join(' · ');
+    const movable = db.monthly.filter(m => m.rule.type === 'spread' && !monthlyApplies(m, d) && ((m.assigned || {})[monthKey(d)] || []).length);
+    const detail = `
+        <div class="card day-card">
+            <div class="day-card-head">
+                <h2>${esc(d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))}</h2>
+                <button type="button" class="link-btn" onclick="selectDate('${calSelected}')">Open day</button>
+            </div>
+            ${items.map(([t, m]) => `<div class="day-row"><span>${esc(t)}</span><span class="prayer-meta">${esc(m)}</span></div>`).join('') ||
+                '<p class="prayer-meta">Nothing from your lists or monthly prayers.</p>'}
+            ${also ? `<p class="prayer-meta day-also">+ ${esc(also)}</p>` : ''}
+            <button type="button" class="link-btn" onclick="addRangeFrom('${calSelected}')">+ Add a prayer for a season starting here</button>
+            ${movable.length ? `<div class="section-label">Move a monthly prayer here</div>` + movable.map(m => `<button type="button" class="day-row move-row" onclick="moveSpreadHere(${m.id}, '${calSelected}')"><span>${esc(m.text)}</span><span class="prayer-meta">${esc(describeRule(m))}</span></button>`).join('') : ''}
+        </div>`;
+
     document.getElementById('calendarSection').innerHTML = `
-        <div class="cal-head"><button class="icon-btn" onclick="calNav(-1)">‹</button><span>${calMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span><button class="icon-btn" onclick="calNav(1)">›</button></div>
-        <div class="cal-grid">${cells}</div>${detail}${scheduledListHtml(db)}`;
+        <div class="cal-grid">${cells}</div>
+        <p class="cal-legend"><i></i> Each dot is one prayer beyond your every-day ones</p>
+        ${balance}${detail}`;
+}
+
+function evenOut() {
+    const db = getDB();
+    const snap = snapshotNow();
+    const from = monthFromDay(calMonth.getFullYear(), calMonth.getMonth());
+    if (!from) return;
+    evenOutMonth(db, calMonth.getFullYear(), calMonth.getMonth(), from);
+    commitWithUndo(db, snap, 'Month evened out');
+    renderCalendar();
 }
 
 function moveSpreadHere(id, toKey) {
