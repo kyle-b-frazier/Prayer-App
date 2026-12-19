@@ -52,6 +52,11 @@ svg { flex: none; }
 .wk-day.sel .bar { background: currentColor; opacity: 0.55; }
 
 /* ---- Today ---- */
+.quick-add { display: flex; gap: 8px; margin: 0 0 14px; }
+.quick-add input { flex: 1; min-width: 0; height: 46px; padding: 0 14px; border: 1.5px dashed var(--sand); border-radius: 12px; background: transparent; color: var(--text-color); font-size: 1rem; }
+.quick-add input:focus { outline: none; border-style: solid; border-color: var(--gold); background: var(--card-bg); }
+.quick-add button { flex-shrink: 0; width: 46px; height: 46px; border-radius: 12px; border: none; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; cursor: pointer; }
+.quick-add button svg { width: 20px; height: 20px; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; fill: none; }
 #searchBox { width: 100%; height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-bg); color: var(--text-color); font-size: 1rem; margin: 4px 0 10px; }
 .progress { display: flex; align-items: center; gap: 12px; margin: 2px 4px 16px; }
 .progress-track { flex: 1; display: block; height: 6px; background: var(--sand); border-radius: 3px; overflow: hidden; }

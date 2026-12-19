@@ -274,6 +274,21 @@ function ensureSpreadAssignments(db, viewDate) {
 
 function viewedDate() { return parseDateKey(selDate); }
 
+// The box at the top of Today: a prayer for the day being looked at only. It is a one-date prayer,
+// so it leaves Today by itself afterwards and stays on that date in the Month view.
+function quickAdd(e) {
+    e.preventDefault();
+    const input = document.getElementById('quickInput');
+    const text = input.value.trim();
+    if (!text) return;
+    const db = getDB();
+    db.monthly.push({ id: Date.now(), text, subs: [], rule: { type: 'date', date: selDate, yearly: false }, month: selDate.slice(0, 7), assigned: {} });
+    saveDB(db);
+    input.value = '';
+    renderPrayers();
+    showToast(selDate === dateKey(new Date()) ? 'Added for today' : `Added for ${shortDate(selDate)}`);
+}
+
 function removeMoveSource(db, src) {
     if (src.groupId) weekDays.forEach(d => db[d] = db[d].filter(p => p.groupId !== src.groupId));
     else db[src.dayKey] = db[src.dayKey].filter(p => p.id !== src.id);
@@ -475,12 +490,21 @@ function renderPrayers() {
     const normal = (key, p) => `openPrayerMenu('${key}', ${p.id}, ${p.groupId || null})`;
 
     // Each item carries the list it lives in (key), so buttons act on the right prayer.
+    // One-date prayers (not yearly ones like birthdays) sit at the top: things just for this day.
+    const oneOff = m => m.rule.type === 'date' && !m.rule.yearly;
+    const isToday = vKey === dateKey(new Date());
+    const quick = document.getElementById('quickInput');
+    quick.placeholder = isToday ? 'Add something for today…'
+        : `Add something for ${vDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}…`;
+    quick.setAttribute('aria-label', isToday ? 'Add a prayer for today only' : `Add a prayer for ${vDate.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} only`);
     const categories = [
+        { label: isToday ? 'Just for today' : `Just for ${vDate.toLocaleDateString(undefined, { weekday: 'long' })}`, key: 'monthly',
+          items: monthlyToday.filter(oneOff).map(m => ({ p: m, key: 'monthly' })) },
         { label: 'Every day', key: 'everyday', drag: true, items: own('everyday', db.everyday) },
         { label: 'From your lists', key: 'lists', items: listItemsOn(db, vDate).map(({ list, name }) => ({
             p: name, key: 'list', meta: `${nameLabel(list, name)} · ${progress[list.id].done} of ${progress[list.id].total} ${progress[list.id].label}`,
             menu: `openListNameMenu(${list.id}, ${name.id})` })) },
-        { label: 'This month', key: 'monthly', items: monthlyToday.filter(m => m.rule.type !== 'range').map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
+        { label: 'This month', key: 'monthly', items: monthlyToday.filter(m => m.rule.type !== 'range' && !oneOff(m)).map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
         { label: 'This season', key: 'monthly', items: monthlyToday.filter(m => m.rule.type === 'range').map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
         { label: 'Prayer points', key: 'points', items: surfacedPoints(db, vDate).map(x => ({ p: x.p, key: x.key, only: x.subs })) },
         { label: `${currentDay}s`, key: currentDay, drag: true, items: own(currentDay, db[currentDay].filter(p => !p.isSpecial)) },
