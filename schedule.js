@@ -98,23 +98,25 @@
         return describeRule({ rule: r });
     }
 
-    // Prayers not normally on date d that have a point scheduled for d: [{ p, key, subs }].
-    // Special groups appear once even though each day holds its own copy.
+    // Prayers not normally on date d that have a point scheduled for d: [{ p, key, subs, list? }].
+    // Special groups appear once even though each day holds its own copy. List names count too (key 'list').
     function surfacedPoints(db, d) {
         const today = weekDays[wdIndex(d)];
         const tag = p => p.groupId ? 'g' + p.groupId : 'p' + p.id;
         const shown = new Set((db[today] || []).map(tag));
         db.monthly.forEach(m => { if (monthlyApplies(m, d)) shown.add('m' + m.id); });
         const out = [];
-        const consider = (p, key, t) => {
+        listItemsOn(db, d).forEach(x => shown.add('l' + x.list.id + ':' + x.name.id));
+        const consider = (p, key, t, list) => {
             if (shown.has(t)) return;
             const subs = (p.subs || []).filter(s => pointSurfaces(s, d));
             if (!subs.length) return;
             shown.add(t);
-            out.push({ p, key, subs });
+            out.push(list ? { p, key, subs, list } : { p, key, subs });
         };
         weekDays.forEach(w => { if (w !== today) (db[w] || []).forEach(p => consider(p, w, tag(p))); });
         db.monthly.forEach(m => consider(m, 'monthly', 'm' + m.id));
+        (db.lists || []).forEach(l => (l.names || []).forEach(n => consider(n, 'list', 'l' + l.id + ':' + n.id, l)));
         return out;
     }
 

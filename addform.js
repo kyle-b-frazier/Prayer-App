@@ -370,6 +370,7 @@ function apUsual(d) {
     const u = F.point.usual;
     if (u.all) return true;
     if (u.monthlyId) { const m = getDB().monthly.find(x => x.id === u.monthlyId); return !!m && monthlyApplies(m, d); }
+    if (u.listName) return listItemsOn(getDB(), d).some(x => x.name.id === u.listName);
     return u.wds.includes(wdIndex(d));
 }
 
@@ -541,7 +542,8 @@ function pointRule() {
 }
 
 function savePoint(db, text) {
-    const p = (db[F.point.key] || []).find(x => x.id === F.point.id);
+    const p = F.point.key === 'list' ? db.lists.flatMap(l => l.names).find(x => x.id === F.point.id)
+        : (db[F.point.key] || []).find(x => x.id === F.point.id);
     if (!p) return;
     const sched = pointRule();
     const targets = p.groupId && F.allDays ? weekDays.map(d => db[d].find(x => x.groupId === p.groupId)).filter(Boolean) : [p];
@@ -549,6 +551,16 @@ function savePoint(db, text) {
         if (!t.subs) t.subs = [];
         t.subs.push(Object.assign({ id: Date.now() + Math.random(), text, date: dateKey(new Date()) }, sched ? { sched: JSON.parse(JSON.stringify(sched)) } : {}));
     });
+}
+
+// Add a point to a name in a list.
+function addListPoint(listId, nameId) {
+    const l = getDB().lists.find(x => x.id === listId);
+    const n = l && l.names.find(x => x.id === nameId);
+    if (!n) return;
+    const usual = { listName: n.id };
+    openAdd({ kind: 'always', mMode: 'set', kinds: pointKinds(n.text, usual), point: { key: 'list', id: n.id, name: n.text, usual },
+              title: 'Add a Point', saveLabel: 'Add Point' });
 }
 
 // Add a point (sub-item) to an existing prayer, optionally with its own schedule.

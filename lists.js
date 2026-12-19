@@ -323,6 +323,7 @@ function openListNameMenu(listId, nameId) {
             { text: "Cancel", isCancel: true, action: () => {} }
         ], true, n.text)) }
     ];
+    opts.push({ text: "Add a point", action: later(() => addListPoint(listId, nameId)) });
     if (l.cadence === 'each') opts.push({ text: `How often: ${rhythmLabels[nameCadence(l, n)]}`, action: later(() => chooseRhythm(listId, nameId)) });
     opts.push({ text: n.section ? `Move to another sub-list` : `Move to a sub-list`, action: later(() => moveNameToSection(listId, nameId)) });
     if (!(currentView === 'lists' && openListId === listId)) opts.push({ text: `Open ${l.name}`, action: () => showLists(listId) });

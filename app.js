@@ -274,25 +274,114 @@ function ensureSpreadAssignments(db, viewDate) {
 
 function viewedDate() { return parseDateKey(selDate); }
 
-// ---- Adding a prayer from a link (used by the Siri Shortcut) ----
-// ?add=Sam%27s%20surgery adds a "just for today" prayer; &date=YYYY-MM-DD picks another day.
+// ---- Adding from a link (used by Siri Shortcuts) ----
+// ?add=Sam%27s%20surgery            a "just for today" prayer (&date=YYYY-MM-DD for another day)
+// ?point=New%20job&for=Tom&days=14  a point on a person, bringing them up every day for 14 days
+//                                   (days=1: today only; no days: whenever they come up)
 // It waits (in localStorage, so a sign-in can happen first) until your prayers have loaded, then is added once.
 (function takeAddFromLink() {
     const q = new URLSearchParams(location.search);
-    const text = (q.get('add') || '').trim();
+    const text = (q.get('add') || q.get('point') || '').trim();
     if (!text) return;
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') || '') ? q.get('date') : dateKey(new Date());
-    try { localStorage.setItem('pendingAdd', JSON.stringify({ text: text.slice(0, 500), date, at: Date.now() })); } catch (e) {}
+    const pending = { text: text.slice(0, 500), at: Date.now() };
+    if (q.get('point')) Object.assign(pending, { kind: 'point', who: (q.get('for') || '').trim().slice(0, 120), days: Math.max(0, Math.min(366, parseInt(q.get('days'), 10) || 0)) });
+    else pending.date = /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') || '') ? q.get('date') : dateKey(new Date());
+    try { localStorage.setItem('pendingAdd', JSON.stringify(pending)); } catch (e) {}
     history.replaceState(null, '', location.pathname + location.hash);   // so a reload doesn't add it again
 })();
+
+// ---- Finding a person by a spoken name ("Tom Malcolm" → Tom Malkemes) ----
+const NAME_FILLER = new Set(['and', 'the', 'family', 'pastor', 'mr', 'mrs', 'ms', 'dr', 'for', 'to', 'of']);
+function nameTokens(t) {
+    return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, ' and ').replace(/[’']s\b/g, '')
+        .replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w && !NAME_FILLER.has(w));
+}
+function lev(a, b) {
+    const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+        let prev = row[0]; row[0] = i;
+        for (let j = 1; j <= b.length; j++) {
+            const cur = row[j];
+            row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+            prev = cur;
+        }
+    }
+    return row[b.length];
+}
+function wordSim(a, b) {
+    if (a === b) return 1;
+    if (a.length >= 3 && b.length >= 3 && (a.startsWith(b) || b.startsWith(a))) return 0.9;
+    return 1 - lev(a, b) / Math.max(a.length, b.length);
+}
+// Everyone and everything you pray for, with where it lives: [{ text, where, key, p, list?, group? }].
+function prayerTargets(db) {
+    const out = [], groups = new Set();
+    db.everyday.forEach(p => out.push({ text: p.text, where: 'Every day', key: 'everyday', p }));
+    weekDays.forEach(d => db[d].forEach(p => {
+        if (p.isSpecial && p.groupId) { if (groups.has(p.groupId)) return; groups.add(p.groupId); out.push({ text: p.text, where: 'Several days a week', key: d, p, group: p.groupId }); }
+        else out.push({ text: p.text, where: d + 's', key: d, p });
+    }));
+    db.monthly.forEach(m => out.push({ text: m.text, where: describeRule(m), key: 'monthly', p: m }));
+    db.lists.forEach(l => l.names.forEach(n => out.push({ text: n.text, where: nameLabel(l, n), key: 'list', p: n, list: l })));
+    return out;
+}
+function matchPeople(db, who) {
+    const q = nameTokens(who);
+    if (!q.length) return [];
+    return prayerTargets(db).map(t => {
+        const c = nameTokens(t.text);
+        if (!c.length) return null;
+        const best = q.map(w => Math.max(...c.map(x => wordSim(w, x))));
+        const covered = c.filter(x => q.some(w => wordSim(w, x) >= 0.7)).length / c.length;
+        return Object.assign({ score: best.reduce((a, b) => a + b, 0) / q.length * (0.85 + 0.15 * covered) }, t);
+    }).filter(Boolean).sort((a, b) => b.score - a.score);
+}
+
+function addPointTo(db, target, text, days) {
+    const today = dateKey(new Date());
+    const end = dateKey(new Date(Date.now() + (days - 1) * 864e5));
+    const sched = days === 1 ? { type: 'date', date: today, yearly: false } : days > 1 ? { type: 'range', start: today, end } : null;
+    const copies = target.group ? weekDays.flatMap(d => db[d].filter(x => x.groupId === target.group)) : [target.p];
+    copies.forEach(p => {
+        p.subs = p.subs || [];
+        p.subs.push(Object.assign({ id: Date.now() + Math.random(), text, date: today }, sched ? { sched } : {}));
+    });
+    return days > 1 ? `every day until ${shortDate(end)}` : days === 1 ? 'today' : `whenever ${target.text} comes up`;
+}
+
+function applyPendingPoint(p) {
+    const db = getDB();
+    const finish = msg => { selDate = dateKey(new Date()); currentDay = weekDays[wdIndex(new Date())]; showTab('today'); showToast(msg); };
+    const asOwn = () => {
+        const days = Math.max(1, p.days);
+        const today = dateKey(new Date()), end = dateKey(new Date(Date.now() + (days - 1) * 864e5));
+        db.monthly.push({ id: Date.now(), text: p.who ? `${p.who}: ${p.text}` : p.text, subs: [], month: today.slice(0, 7), assigned: {},
+            rule: days > 1 ? { type: 'range', start: today, end } : { type: 'date', date: today, yearly: false } });
+        saveDB(db);
+        finish(days > 1 ? `Added, every day until ${shortDate(end)}` : 'Added for today');
+    };
+    const put = t => { const when = addPointTo(db, t, p.text, p.days); saveDB(db); finish(`Added to ${t.text}, ${when}`); };
+    const hits = matchPeople(db, p.who || '');
+    const [a, b] = hits;
+    // Sure enough: a close match well ahead of the rest, or a fair one far ahead ("Tom Malcolm" → Tom Malkemes).
+    const lead = a && (b ? a.score - b.score : 1);
+    if (a && ((a.score >= 0.75 && lead >= 0.12) || (a.score >= 0.6 && lead >= 0.2))) return put(a);
+    const close = hits.filter(h => h.score >= 0.35).slice(0, 4);
+    showModal(close.length ? `Who is “${p.text}” for?` : `I couldn't find “${p.who}”. Add “${p.text}” as its own prayer?`, [
+        ...close.map(h => ({ text: `${h.text} · ${h.where}`, action: () => put(h) })),
+        { text: close.length ? 'None of these: add it as its own prayer' : 'Add it', bg: close.length ? undefined : 'var(--gold)', color: close.length ? undefined : 'white', action: asOwn },
+        { text: 'Cancel', isCancel: true, action: () => {} }
+    ]);
+}
 
 window.onDataReady = signedIn => {
     let p = null;
     try { p = JSON.parse(localStorage.getItem('pendingAdd') || 'null'); } catch (e) {}
     if (!p || !p.text) return;
     if (Date.now() - (p.at || 0) > 864e5) { localStorage.removeItem('pendingAdd'); return; }   // stale
-    if (!signedIn) { showToast(`Sign in (gear → Login) to add “${p.text}”`); return; }
+    if (!signedIn) { showToast(`Sign in (gear → Login) to add “${p.text}”`); return; }   // kept for after sign-in
     localStorage.removeItem('pendingAdd');
+    if (p.kind === 'point') return applyPendingPoint(p);
     const db = getDB();
     db.monthly.push({ id: Date.now(), text: p.text, subs: [], rule: { type: 'date', date: p.date, yearly: false }, month: p.date.slice(0, 7), assigned: {} });
     saveDB(db);
@@ -534,7 +623,9 @@ function renderPrayers() {
             menu: `openListNameMenu(${list.id}, ${name.id})` })) },
         { label: 'This month', key: 'monthly', items: monthlyToday.filter(m => m.rule.type !== 'range' && !oneOff(m)).map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
         { label: 'This season', key: 'monthly', items: monthlyToday.filter(m => m.rule.type === 'range').map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
-        { label: 'Prayer points', key: 'points', items: surfacedPoints(db, vDate).map(x => ({ p: x.p, key: x.key, only: x.subs })) },
+        { label: 'Prayer points', key: 'points', items: surfacedPoints(db, vDate).map(x => x.list
+            ? { p: x.p, key: 'list', only: x.subs, meta: nameLabel(x.list, x.p), menu: `openListNameMenu(${x.list.id}, ${x.p.id})` }
+            : { p: x.p, key: x.key, only: x.subs }) },
         { label: `${currentDay}s`, key: currentDay, drag: true, items: own(currentDay, db[currentDay].filter(p => !p.isSpecial)) },
         { label: 'Several days a week', key: currentDay, drag: true, items: db[currentDay].filter(p => p.isSpecial).map(p => ({ p, key: currentDay, meta: specialDays(p.groupId) })) }
     ];
