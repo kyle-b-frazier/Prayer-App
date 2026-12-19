@@ -337,15 +337,7 @@ body.sheet-open { overflow: hidden; }
     .lf-sheet { width: min(560px, 100%); }
 }
 
-/* ---- Sort people into groups ---- */
-.btn-row.top { margin-top: 0; }
-.sort-table { background: var(--card-bg); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 18px; }
-.sort-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(5, 46px); align-items: center; border-bottom: 1px solid var(--line); padding-left: 14px; }
-.sort-row:last-child { border-bottom: none; }
-.sort-head { position: sticky; top: var(--head-h, 0); z-index: 5; background: var(--card-bg); border-radius: 14px 14px 0 0; padding-top: 8px; padding-bottom: 6px; align-items: end; }
-.sort-head span { font-size: 0.62rem; font-weight: 700; color: var(--soft-green); text-transform: uppercase; letter-spacing: 0; text-align: center; line-height: 1.15; hyphens: manual; padding: 0 1px; }
-.sort-head span:first-child { text-align: left; letter-spacing: 1px; }
-.sort-name { font-family: 'Cormorant Garamond', serif; font-size: 1.12rem; line-height: 1.2; padding: 10px 6px 10px 0; overflow-wrap: anywhere; }
-.sort-cell { display: grid; place-items: center; height: 46px; cursor: pointer; }
-.sort-cell input { width: 22px; height: 22px; accent-color: var(--primary); cursor: pointer; }
-.sort-row:not(.sort-head):hover { background: var(--cream); }
+/* ---- Sub-lists ---- */
+.sub-head { align-items: center; margin-top: 4px; }
+.more-btn.small { width: 36px; height: 36px; font-size: 1.1rem; margin: -8px -6px -8px 0; }
+.empty.small { padding: 14px 16px; font-size: 0.85rem; text-align: left; }

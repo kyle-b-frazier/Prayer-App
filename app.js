@@ -480,7 +480,7 @@ function renderPrayers() {
     const categories = [
         { label: 'Every day', key: 'everyday', drag: true, items: own('everyday', db.everyday) },
         { label: 'From your lists', key: 'lists', items: listItemsOn(db, vDate).map(({ list, name }) => ({
-            p: name, key: 'list', meta: `${list.name} · ${progress[list.id].done} of ${progress[list.id].total} ${progress[list.id].label}`,
+            p: name, key: 'list', meta: `${nameLabel(list, name)} · ${progress[list.id].done} of ${progress[list.id].total} ${progress[list.id].label}`,
             menu: `openListNameMenu(${list.id}, ${name.id})` })) },
         { label: 'This month', key: 'monthly', items: monthlyToday.filter(m => m.rule.type !== 'range').map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
         { label: 'This season', key: 'monthly', items: monthlyToday.filter(m => m.rule.type === 'range').map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
@@ -756,7 +756,7 @@ function onSearch(q) {
     db.monthly.filter(match).forEach(p => hits.push({ p, label: 'Monthly · ' + describeRule(p), day: null }));
     db.lists.forEach(l => {
         if (l.name.toLowerCase().includes(q)) hits.push({ p: { text: l.name }, label: 'Prayer list · ' + l.names.length + ' names', listId: l.id });
-        l.names.filter(match).forEach(n => hits.push({ p: n, label: 'In ' + l.name, listId: l.id }));
+        l.names.filter(match).forEach(n => hits.push({ p: n, label: 'In ' + nameLabel(l, n), listId: l.id }));
     });
     db.answered.filter(match).forEach(p => hits.push({ p, label: 'Answered', day: null }));
     const list = document.getElementById('prayerList');
@@ -856,7 +856,7 @@ function renderCalendar() {
 
     // The tapped day.
     const d = parseDateKey(calSelected);
-    const items = listItemsOn(db, d).map(({ list, name }) => [name.text, list.name])
+    const items = listItemsOn(db, d).map(({ list, name }) => [name.text, nameLabel(list, name)])
         .concat(db.monthly.filter(m => monthlyApplies(m, d)).map(m => [m.text, describeRule(m)]))
         .concat(pointsOn(db, d).map(({ p, subs }) => [p.text, subs.map(x => x.text).join(', ')]));
     const weekly = db[weekDays[wdIndex(d)]].length;

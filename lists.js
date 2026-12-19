@@ -7,17 +7,34 @@ let LF = null;           // list form state while the sheet is open
 
 const CADENCE_OPTS = [['week', 'Weekly'], ['month', 'Monthly'], ['twice', '2× a month'], ['quarter', 'Quarterly']];
 
-// People groups for the sorting page: [key, list name, column label, cadence].
-// Anyone in no group stays in "Everyone else", once a month.
-const PEOPLE_GROUPS = [
-    ['coworker', 'Coworkers', 'Co&shy;worker', 'month'],
-    ['friend', 'Friends', 'Friend', 'month'],
-    ['bestie', 'Besties', 'Besties', 'week'],
-    ['resident', 'Residents', 'Resi&shy;dent', 'month'],
-    ['fellowship', 'Fellowship Church', 'Fellow&shy;ship', 'month']
-];
-const OTHER_GROUP = ['other', 'Everyone else', '', 'month'];
-let sortRows = [];   // names on the sorting page, in the order shown
+// ---- Sub-lists ----
+// A sub-list is a named section inside a list (e.g. Elders, Staff). The list's rhythm covers every name;
+// sub-lists only group them. Each name may carry name.section; list.sections keeps their order (empty ones too).
+
+function listSections(l) {
+    const out = (l.sections || []).slice();
+    l.names.forEach(n => { if (n.section && !out.includes(n.section)) out.push(n.section); });
+    return out;
+}
+
+// "Fellowship Church › Elders"
+function nameLabel(l, n) { return n.section ? `${l.name} › ${n.section}` : l.name; }
+
+function countText(l) {
+    const secs = listSections(l).length;
+    return `${l.names.length} ${l.names.length === 1 ? 'name' : 'names'}${secs ? ` · ${secs} sub-list${secs === 1 ? '' : 's'}` : ''}`;
+}
+
+// The names as text for the edit box: loose names first, then each sub-list under "Name:".
+function namesToText(l) {
+    const lines = l.names.filter(n => !n.section).map(n => n.text);
+    listSections(l).forEach(sec => {
+        if (lines.length) lines.push('');
+        lines.push(sec + ':');
+        l.names.filter(n => n.section === sec).forEach(n => lines.push(n.text));
+    });
+    return lines.join('\n');
+}
 
 function progressText(pr) { return pr.total ? `${pr.done} of ${pr.total} ${pr.label}` : `None ${pr.label}`; }
 
@@ -51,7 +68,6 @@ function renderLists() {
     const db = getDB();
     ensureSpreadAssignments(db, new Date());
     const el = document.getElementById('listsSection');
-    if (openListId === 'sort') return renderSortPage(db, el);
     const list = openListId ? db.lists.find(l => l.id === openListId) : null;
     if (openListId && !list) openListId = null;
     if (list) return renderListPage(db, list, el);
@@ -62,18 +78,14 @@ function renderLists() {
         const pct = pr.total ? Math.round(pr.done / pr.total * 100) : 0;
         return `
         <button type="button" class="card list-card" onclick="showLists(${l.id})">
-            <span class="list-card-head"><span class="list-card-name">${esc(l.name)}</span><span class="prayer-meta">${l.names.length} ${l.names.length === 1 ? 'name' : 'names'}</span></span>
+            <span class="list-card-head"><span class="list-card-name">${esc(l.name)}</span><span class="prayer-meta">${countText(l)}</span></span>
             <span class="list-card-rhythm">${svg('repeat')}${esc(describeList(l))}</span>
             <span class="list-card-progress"><span class="progress-track"><span class="progress-fill gold" style="width:${pct}%"></span></span><span class="prayer-meta">${progressText(pr)}</span></span>
         </button>`;
     }).join('');
-    const toSort = sortPeople(db).length;
     el.innerHTML = `
         <p class="intro">Groups of names the app spreads across the month for you: church families, missionaries, friends far away.</p>
-        <div class="btn-row top">
-            <button type="button" class="btn-primary" onclick="openListForm()">+ New list</button>
-            ${toSort ? `<button type="button" class="btn-outline" onclick="showLists('sort')">Sort people into groups</button>` : ''}
-        </div>
+        <button type="button" class="btn-primary" onclick="openListForm()">+ New list</button>
         <div class="list-cards">${cards || '<p class="empty">No lists yet. Paste in a list of names and choose how often to pray for each one.</p>'}</div>
         ${scheduledListHtml(db)}`;
 }
@@ -81,120 +93,101 @@ function renderLists() {
 function renderListPage(db, l, el) {
     const pr = listProgress(db, new Date())[l.id];
     const pct = pr.total ? Math.round(pr.done / pr.total * 100) : 0;
+    const row = n => `
+            <div class="name-row">
+                <div class="prayer-content"><div class="prayer-text">${esc(n.text)}</div><div class="prayer-meta">${esc(nameWhen(l, n))}</div></div>
+                <button type="button" class="more-btn" aria-label="Options for ${esc(n.text)}" onclick="openListNameMenu(${l.id}, ${n.id})">⋯</button>
+            </div>`;
+    const secs = listSections(l);
+    const loose = l.names.filter(n => !n.section);
+    let body = loose.length || !secs.length ? `<div class="group-card">${loose.map(row).join('') || '<p class="empty">No names yet.</p>'}</div>` : '';
+    secs.forEach((sec, i) => {
+        const ns = l.names.filter(n => n.section === sec);
+        body += `
+        <div class="prayer-group-title sub-head">
+            <span>${esc(sec)} · ${ns.length}</span>
+            <button type="button" class="more-btn small" aria-label="Options for ${esc(sec)}" onclick="openSectionMenu(${l.id}, ${i})">⋯</button>
+        </div>
+        <div class="group-card">${ns.map(row).join('') || '<p class="empty small">Empty for now. Use ⋯ on a name to move it here.</p>'}</div>`;
+    });
     el.innerHTML = `
         <button type="button" class="link-btn back" onclick="showLists()">${svg('left')} All lists</button>
         <div class="card list-page-head">
             <h2>${esc(l.name)}</h2>
-            <div class="list-card-rhythm">${svg('repeat')}${esc(describeList(l))} · ${l.names.length} ${l.names.length === 1 ? 'name' : 'names'}</div>
+            <div class="list-card-rhythm">${svg('repeat')}${esc(describeList(l))} · ${countText(l)}</div>
             <div class="list-card-progress"><span class="progress-track"><span class="progress-fill gold" style="width:${pct}%"></span></span><span class="prayer-meta">${progressText(pr)}</span></div>
             <div class="btn-row">
                 <button type="button" class="btn-outline small" onclick="openListForm(${l.id})">Edit list</button>
                 <button type="button" class="btn-outline small" onclick="openListForm(${l.id}, true)">Add names</button>
-                ${l.group ? `<button type="button" class="btn-outline small" onclick="showLists('sort')">Sort into groups</button>` : ''}
+                <button type="button" class="btn-outline small" onclick="addSection(${l.id})">Add sub-list</button>
             </div>
         </div>
-        <div class="group-card">
-            ${l.names.map(n => `
-            <div class="name-row">
-                <div class="prayer-content"><div class="prayer-text">${esc(n.text)}</div><div class="prayer-meta">${esc(nameWhen(l, n))}</div></div>
-                <button type="button" class="more-btn" aria-label="Options for ${esc(n.text)}" onclick="openListNameMenu(${l.id}, ${n.id})">⋯</button>
-            </div>`).join('') || '<p class="empty">No names yet.</p>'}
-        </div>
+        ${body}
         <button type="button" class="link-btn danger" onclick="deleteList(${l.id})">Delete this list</button>`;
 }
 
-// ---- Sorting people into groups ----
-
-function groupDef(g) { return PEOPLE_GROUPS.concat([OTHER_GROUP]).find(x => x[0] === g); }
-
-function groupList(db, g, create) {
-    let l = db.lists.find(x => x.group === g);
-    if (!l && create) {
-        const def = groupDef(g), t = new Date();
-        // Starts on the 1st so everyone in it comes up this month (these people were already being prayed for).
-        l = { id: Date.now(), name: def[1], group: g, cadence: def[3], order: 'balanced', skip: [],
-              start: dateKey(new Date(t.getFullYear(), t.getMonth(), 1)), assigned: {}, names: [] };
-        db.lists.push(l);
-    }
-    return l;
+// Ask for a sub-list name; then(name) runs with a fresh, trimmed, non-empty name.
+function askSectionName(title, prefill, then) {
+    showModal(title, [
+        { text: "Save", bg: 'var(--gold)', color: 'white', action: (val) => { const v = (val || '').replace(/:+$/, '').trim(); if (v) then(v); } },
+        { text: "Cancel", isCancel: true, action: () => {} }
+    ], true, prefill);
 }
 
-// Everyone in a group list (or Everyone else), once each, A–Z: [{ text, groups: Set }].
-function sortPeople(db) {
-    const map = new Map();
-    db.lists.filter(l => l.group).forEach(l => l.names.forEach(n => {
-        if (!map.has(n.text)) map.set(n.text, new Set());
-        if (l.group !== 'other') map.get(n.text).add(l.group);
-    }));
-    return [...map].map(([text, groups]) => ({ text, groups })).sort((a, b) => a.text.localeCompare(b.text));
+function addSection(listId) {
+    askSectionName('New sub-list name:', '', name => {
+        const db = getDB();
+        const l = db.lists.find(x => x.id === listId);
+        if (!l) return;
+        l.sections = listSections(l);
+        if (!l.sections.includes(name)) l.sections.push(name);
+        saveDB(db);
+        renderCurrent();
+        showToast(`${name} added. Use ⋯ on a name to move it in.`);
+    });
 }
 
-function renderSortPage(db, el) {
-    const people = sortPeople(db);
-    sortRows = people.map(p => p.text);
-    const counts = PEOPLE_GROUPS.map(([g]) => people.filter(p => p.groups.has(g)).length);
-    const rest = people.filter(p => !p.groups.size).length;
-    el.innerHTML = `
-        <button type="button" class="link-btn back" onclick="showLists()">${svg('left')} All lists</button>
-        <div class="card list-page-head">
-            <h2>Sort people into groups</h2>
-            <p class="prayer-meta">Check the groups each person belongs to. Besties come up once a week; Coworkers, Friends, Residents and Fellowship Church once a month. Anyone left unchecked stays in Everyone else, once a month.</p>
-            <p class="prayer-meta">${PEOPLE_GROUPS.map(([, name], i) => `${name} ${counts[i]}`).join(' · ')} · Everyone else ${rest}</p>
-        </div>
-        <div class="sort-table" role="table" aria-label="People and their groups">
-            <div class="sort-row sort-head" role="row">
-                <span role="columnheader">${people.length} people</span>
-                ${PEOPLE_GROUPS.map(([, , label]) => `<span role="columnheader">${label}</span>`).join('')}
-            </div>
-            ${people.map((p, i) => `
-            <div class="sort-row" role="row">
-                <span class="sort-name" role="cell">${esc(p.text)}</span>
-                ${PEOPLE_GROUPS.map(([g, name]) => `<label class="sort-cell" role="cell"><input type="checkbox" ${p.groups.has(g) ? 'checked' : ''} onchange="sortToggle(${i}, '${g}')" aria-label="${esc(p.text)}: ${name}"></label>`).join('')}
-            </div>`).join('')}
-        </div>`;
-    const head = document.querySelector('.app-head');
-    el.style.setProperty('--head-h', head.offsetHeight + 'px');
-}
-
-function sortToggle(i, g) {
-    const text = sortRows[i];
-    if (text === undefined) return;
+function openSectionMenu(listId, i) {
     const db = getDB();
-    const target = groupList(db, g, true);
-    const inTarget = target.names.find(n => n.text === text);
-    if (inTarget) {
-        target.names = target.names.filter(n => n !== inTarget);
-        const elsewhere = db.lists.some(l => l.group && l.group !== 'other' && l.names.some(n => n.text === text));
-        if (!elsewhere) {
-            const other = groupList(db, 'other', true);
-            if (!other.names.some(n => n.text === text)) {
-                delete inTarget.wd;
-                other.names.push(inTarget);
-                placeNewNames(db, other);
-            }
-        }
-    } else {
-        const other = groupList(db, 'other', false);
-        const fromOther = other && other.names.find(n => n.text === text);
-        let name;
-        if (fromOther) {
-            other.names = other.names.filter(n => n !== fromOther);
-            name = fromOther;
-        } else {
-            // Already in another group: add a copy with its own id, so checking one off doesn't check the other.
-            const src = db.lists.filter(l => l.group).map(l => l.names.find(n => n.text === text)).find(Boolean);
-            name = { id: Date.now() + Math.random(), text };
-            if (src && src.subs && src.subs.length) name.subs = JSON.parse(JSON.stringify(src.subs));
-        }
-        delete name.wd;
-        target.names.push(name);
-        placeNewNames(db, target);
-    }
-    db.lists = db.lists.filter(l => !l.group || l.names.length);   // drop group lists that emptied
-    saveDB(db);
-    const y = window.scrollY;
-    renderLists();
-    window.scrollTo(0, y);
+    const l = db.lists.find(x => x.id === listId);
+    const sec = l && listSections(l)[i];
+    if (!sec) return;
+    const later = fn => () => setTimeout(fn, 250);
+    showModal(sec, [
+        { text: "Rename", action: later(() => askSectionName('Rename sub-list:', sec, name => {
+            l.sections = listSections(l).map(x => x === sec ? name : x).filter((x, j, a) => a.indexOf(x) === j);
+            l.names.forEach(n => { if (n.section === sec) n.section = name; });
+            saveDB(db);
+            renderCurrent();
+        })) },
+        { text: "Remove sub-list (keep the names)", action: () => {
+            const snap = snapshotNow();
+            l.sections = listSections(l).filter(x => x !== sec);
+            l.names.forEach(n => { if (n.section === sec) delete n.section; });
+            commitWithUndo(db, snap, `${sec} removed; its names stay in ${l.name}`);
+            renderCurrent();
+        }},
+        { text: "Cancel", isCancel: true, action: () => {} }
+    ]);
+}
+
+function moveNameToSection(listId, nameId) {
+    const db = getDB();
+    const l = db.lists.find(x => x.id === listId);
+    const n = l && l.names.find(x => x.id === nameId);
+    if (!n) return;
+    const put = sec => {
+        if (sec) { n.section = sec; l.sections = listSections(l); if (!l.sections.includes(sec)) l.sections.push(sec); }
+        else delete n.section;
+        saveDB(db);
+        renderCurrent();
+        showToast(sec ? `Moved to ${sec}` : 'Moved out of the sub-list');
+    };
+    const opts = listSections(l).filter(sec => sec !== n.section).map(sec => ({ text: sec, action: () => put(sec) }));
+    if (n.section) opts.push({ text: 'No sub-list', action: () => put('') });
+    opts.push({ text: 'New sub-list…', action: () => setTimeout(() => askSectionName('New sub-list name:', '', put), 250) });
+    opts.push({ text: "Cancel", isCancel: true, action: () => {} });
+    showModal(`Move ${n.text} to:`, opts);
 }
 
 function deleteList(id) {
@@ -238,6 +231,7 @@ function openListNameMenu(listId, nameId) {
             { text: "Cancel", isCancel: true, action: () => {} }
         ], true, n.text)) }
     ];
+    opts.push({ text: n.section ? `Move to another sub-list` : `Move to a sub-list`, action: later(() => moveNameToSection(listId, nameId)) });
     if (!(currentView === 'lists' && openListId === listId)) opts.push({ text: `Open ${l.name}`, action: () => showLists(listId) });
     opts.push({ text: "Remove from list", bg: 'var(--terracotta)', color: 'white', action: () => {
         const snap = snapshotNow();
@@ -258,7 +252,7 @@ function openListForm(id, focusNames) {
     document.getElementById('listTitle').innerText = l ? 'Edit list' : 'New prayer list';
     document.getElementById('lfSaveBtn').innerText = l ? 'Save changes' : 'Create list';
     document.getElementById('lfName').value = l ? l.name : '';
-    document.getElementById('lfNames').value = l ? l.names.map(n => n.text).join('\n') + (focusNames ? '\n' : '') : '';
+    document.getElementById('lfNames').value = l ? namesToText(l) + (focusNames ? '\n' : '') : '';
     document.getElementById('listOverlay').hidden = false;
     document.body.classList.add('sheet-open');
     renderListOpts();
@@ -286,8 +280,28 @@ function renderListOpts() {
     renderListPreview();
 }
 
+// Lines → [{ text, section }]. A line ending in a colon ("Elders:") starts a sub-list.
 function parseNames(text) {
-    return text.split('\n').map(t => t.replace(/^\s*(?:[-•*]|\d+[.)])\s+/, '').trim()).filter(Boolean);
+    const out = [];
+    let section = '';
+    text.split('\n').forEach(raw => {
+        const t = raw.replace(/^\s*(?:[-•*]|\d+[.)])\s+/, '').trim();
+        if (!t) return;
+        const head = t.match(/^(.+?):$/);
+        if (head) { section = head[1].trim(); return; }
+        out.push({ text: t, section });
+    });
+    return out;
+}
+
+// Sub-list names in the order they appear in the box (including ones with no names yet).
+function parseSections(text) {
+    const out = [];
+    text.split('\n').forEach(raw => {
+        const m = raw.trim().match(/^(.+?):$/);
+        if (m && !out.includes(m[1].trim())) out.push(m[1].trim());
+    });
+    return out;
 }
 
 // Preview next month (a full, typical month) with this list added.
@@ -295,7 +309,8 @@ function renderListPreview() {
     if (!LF) return;
     const names = parseNames(document.getElementById('lfNames').value);
     const name = document.getElementById('lfName').value.trim();
-    document.getElementById('lfCount').innerText = names.length ? `${names.length} ${names.length === 1 ? 'name' : 'names'}` : '';
+    const secCount = parseSections(document.getElementById('lfNames').value).length;
+    document.getElementById('lfCount').innerText = names.length ? `${names.length} ${names.length === 1 ? 'name' : 'names'}${secCount ? ` · ${secCount} sub-list${secCount === 1 ? '' : 's'}` : ''}` : '';
     const preview = document.getElementById('lfPreview');
     const summary = document.getElementById('lfSummary');
     const ready = !!(name && names.length && LF.skip.length < 7);
@@ -310,7 +325,7 @@ function renderListPreview() {
     }
     const sim = JSON.parse(JSON.stringify(getDB()));
     sim.lists = sim.lists.filter(l => l.id !== LF.id);
-    const tmp = { id: -1, name, cadence: LF.cadence, order: LF.order, skip: LF.skip.slice(), assigned: {}, names: names.map((t, i) => ({ id: -2 - i, text: t })) };
+    const tmp = { id: -1, name, cadence: LF.cadence, order: LF.order, skip: LF.skip.slice(), assigned: {}, names: names.map((x, i) => ({ id: -2 - i, text: x.text })) };
     sim.lists.push(tmp);
     const t = new Date(), next = new Date(t.getFullYear(), t.getMonth() + 1, 1);
     const open = weekDays.length - LF.skip.length;
@@ -347,14 +362,16 @@ function saveListForm() {
     if (!LF) return;
     const name = document.getElementById('lfName').value.trim();
     const names = parseNames(document.getElementById('lfNames').value);
+    const sections = parseSections(document.getElementById('lfNames').value);
     if (!name || !names.length || LF.skip.length === 7) return;
+    const withSection = (obj, sec) => { if (sec) obj.section = sec; else delete obj.section; return obj; };
     const db = getDB();
     const t = new Date(), y = t.getFullYear(), mo = t.getMonth(), mk = monthKey(t);
     let list, msg;
     if (LF.mode === 'new') {
         const base = Date.now();
-        list = { id: base, name, cadence: LF.cadence, order: LF.order, skip: LF.skip.slice(), start: dateKey(t), assigned: {},
-                 names: names.map((text, i) => ({ id: base + i + 1, text })) };
+        list = { id: base, name, cadence: LF.cadence, order: LF.order, skip: LF.skip.slice(), start: dateKey(t), assigned: {}, sections,
+                 names: names.map((x, i) => withSection({ id: base + i + 1, text: x.text }, x.section)) };
         db.lists.push(list);
         if (list.cadence === 'week') assignWeekly(db, list, true);
         else assignList(db, list, y, mo, t.getDate());
@@ -364,11 +381,12 @@ function saveListForm() {
         if (!list) return closeListForm();
         // Keep each name's id (and so its days) when its text is unchanged.
         const used = new Set(), base = Date.now();
-        list.names = names.map((text, i) => {
-            const hit = list.names.find(n => n.text === text && !used.has(n.id));
-            if (hit) { used.add(hit.id); return hit; }
-            return { id: base + i + 1, text };
+        list.names = names.map((x, i) => {
+            const hit = list.names.find(n => n.text === x.text && !used.has(n.id));
+            if (hit) { used.add(hit.id); return withSection(hit, x.section); }
+            return withSection({ id: base + i + 1, text: x.text }, x.section);
         });
+        list.sections = sections;
         const wasWeek = list.cadence === 'week';
         const changed = list.cadence !== LF.cadence || (list.order || 'balanced') !== LF.order ||
             JSON.stringify((list.skip || []).slice().sort()) !== JSON.stringify(LF.skip.slice().sort());
