@@ -71,7 +71,7 @@
         const r = s && s.sched;
         if (!r) return false;
         if (r.type === 'daily') return true;
-        if (r.type === 'days') return r.wds.includes(wdIndex(d));
+        if (r.type === 'days') return r.wds.includes(wdIndex(d)) && (!r.end || dateKey(d) <= r.end);
         if (r.type === 'nth') return nthMatches(r, d, r.month);
         if (r.type === 'range' || r.type === 'until') return rangeMatches(r, d);
         if (r.type === 'date') return dateMatches(r, d);
@@ -86,6 +86,7 @@
         const r = s && s.sched;
         if (!r) return false;
         if (r.type === 'range' || r.type === 'until') return (r.end || r.start) < todayKey;
+        if (r.type === 'days') return !!r.end && r.end < todayKey;
         if (r.type === 'date') return !r.yearly && r.date < todayKey;
         if (r.type === 'nth') return r.recurring === false && !!r.month && r.month < todayKey.slice(0, 7);
         return false;
@@ -93,7 +94,7 @@
 
     function describePoint(r) {
         if (r.type === 'daily') return 'Every day';
-        if (r.type === 'days') return 'Every ' + r.wds.slice().sort().map(i => weekDays[i].substring(0, 3)).join(', ');
+        if (r.type === 'days') return 'Every ' + r.wds.slice().sort().map(i => weekDays[i].substring(0, 3)).join(', ') + (r.end ? ' until ' + parseDateKey(r.end).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
         if (r.type === 'until') return 'Until ' + parseDateKey(r.end).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
         return describeRule({ rule: r });
     }
@@ -331,7 +332,145 @@
         return parts.join(' · ');
     }
 
-    const api = { cadenceLabels, rhythmLabels, nameCadence, listHasMonthly, listDue, listItemsOn, weeklyListLoad, assignWeekly, assignList, evenOutMonth, describeList, pointSurfaces, pointApplies, pointExpired, describePoint, surfacedPoints, leastLoadedNthWeekday, rangeMatches, describeRange, leastLoadedWeekdays, weekDays, occLabels, pad2, dateKey, monthKey, wdIndex, parseDateKey, nthMatches, dateMatches, monthlyApplies, describeRule, dayLoad, assignSpread };
+
+    // ---- Reading a spoken "when" ("Two weeks", "December 31st", "next Tuesday", "every Wednesday") ----
+    // Returns { sched, label }: sched is a point schedule, or null for "whenever they come up".
+    // Returns { unknown: true } when the words can't be read.
+    const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    const NUMW = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, couple: 2, few: 3 };
+    const ORDW = { 1: 1, 2: 2, 3: 3, 4: 4, first: 1, '1st': 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, last: -1 };
+    const DAYRE = /\b(mon|tue|wed|thu|fri|sat|sun)(day|sday|s|nesday|rsday|r|rs|urday)?s?\b/g;
+    const DAYIDX = { mon: 0, tue: 1, wed: 2, thu: 3, fri: 4, sat: 5, sun: 6 };
+    const ORDINAL_DAY = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12,
+        thirteenth: 13, fourteenth: 14, fifteenth: 15, sixteenth: 16, seventeenth: 17, eighteenth: 18, nineteenth: 19, twentieth: 20, thirtieth: 30 };
+
+    function parseWhen(text, today) {
+        const t0 = today ? new Date(today.getFullYear(), today.getMonth(), today.getDate()) : (() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); })();
+        const plus = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+        const short = d => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+        const md = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        const dayList = wds => wds.length === 7 ? 'day' : wds.length === 5 && wds.every(i => i < 5) ? 'weekday' : wds.slice().sort().map(i => weekDays[i]).join(' & ');
+        const one = d => ({ sched: { type: 'date', date: dateKey(d), yearly: false }, label: dateKey(d) === dateKey(t0) ? 'today' : 'on ' + short(d) });
+        const range = (a, b) => b < a ? null : dateKey(a) === dateKey(b) ? one(a)
+            : { sched: { type: 'range', start: dateKey(a), end: dateKey(b) }, label: dateKey(a) === dateKey(t0) ? `every day until ${md(b)}` : `every day ${md(a)} – ${md(b)}` };
+        const num = w => /^\d+$/.test(w) ? parseInt(w, 10) : NUMW[w];
+
+        let v = String(text || '').toLowerCase().replace(/[’']/g, '').replace(/[.,!?;]/g, ' ').replace(/(\d)(st|nd|rd|th)\b/g, '$1').replace(/\s+/g, ' ').trim();
+        v = v.replace(/^(and |just |only )?(on|for|starting|beginning)\s+/, '').replace(/\b(the next|next few|the coming|the following)\b(?=\s+\w+\s+(day|week|month))/g, '').replace(/\s+/g, ' ').trim();
+
+        if (/^\d+$/.test(v)) { const n = parseInt(v, 10); return n === 0 ? { sched: null } : range(t0, plus(t0, Math.min(366, n) - 1)); }
+        if (!v || /^(whenever|always|ongoing|any ?time|no end|indefinitely|forever|from now on)\b/.test(v) || /whenever|comes? up/.test(v)) return { sched: null };
+
+        // A single day, or the last day of a span ("Christmas", "Dec 31", "next Tuesday", "the 15th", "12/31").
+        function dateOf(s, allowPast) {
+            s = s.replace(/^(on|the|this coming|this|coming|next|by|until|till|til|through|thru)\s+/, m => /next|this|coming/.test(m) ? m : '').trim();
+            if (/^(today|tonight|now|this (morning|afternoon|evening))$/.test(s)) return t0;
+            if (/^tomorrow( (morning|night|evening))?$/.test(s)) return plus(t0, 1);
+            if (/^(the )?day after tomorrow$/.test(s)) return plus(t0, 2);
+            const fix = d => (!allowPast && d < t0) ? new Date(d.getFullYear() + 1, d.getMonth(), d.getDate()) : d;
+            const nthWd = (y, m, occ, wd) => { const f = new Date(y, m, 1); return new Date(y, m, 1 + (wd - wdIndex(f) + 7) % 7 + (occ - 1) * 7); };
+            const hol = { 'christmas eve': [11, 24], 'christmas( day)?': [11, 25], 'new years eve': [11, 31], 'new years( day)?': [0, 1], 'valentines( day)?': [1, 14],
+                '(the )?(fourth|4) of july|independence day': [6, 4], 'halloween': [9, 31] };
+            for (const k in hol) if (new RegExp('^(' + k + ')$').test(s)) { const [m, dd] = hol[k]; let d = new Date(t0.getFullYear(), m, dd); return d < t0 ? new Date(d.getFullYear() + 1, m, dd) : d; }
+            const floating = { 'thanksgiving( day)?': [10, 4, 3], 'mothers day': [4, 2, 6], 'fathers day': [5, 3, 6] };
+            for (const k in floating) if (new RegExp('^(' + k + ')$').test(s)) { const [m, o, w] = floating[k]; let d = nthWd(t0.getFullYear(), m, o, w); return d < t0 ? nthWd(t0.getFullYear() + 1, m, o, w) : d; }
+            let m;
+            if ((m = s.match(/^(mon|tue|wed|thu|fri|sat|sun)[a-z]* (next|this) week$/))) return plus(t0, (m[2] === 'next' ? 7 : 0) - wdIndex(t0) + DAYIDX[m[1]]);
+            if ((m = s.match(/^(this coming |coming |next |this )?(mon|tue|wed|thu|fri|sat|sun)(day|sday|s|nesday|rsday|r|rs|urday)?$/))) {
+                const want = DAYIDX[m[2]], ahead = (want - wdIndex(t0) + 7) % 7;
+                return plus(t0, ahead === 0 && m[1] === 'next ' ? 7 : ahead);
+            }
+            if ((m = s.match(/^in (?:a )?(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|couple|few)( of)? (day|week|month)s?$/)))
+                return plus(t0, num(m[1]) * { day: 1, week: 7, month: 30 }[m[3]]);
+            if ((m = s.match(/^a (week|month) from (today|now)$/))) return plus(t0, m[1] === 'week' ? 7 : 30);
+            if ((m = s.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/))) {
+                const y = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : t0.getFullYear();
+                const d = new Date(y, m[1] - 1, +m[2]);
+                return d.getMonth() === m[1] - 1 ? (m[3] ? d : fix(d)) : null;
+            }
+            const dayNum = w => /^\d{1,2}$/.test(w) ? +w : ORDINAL_DAY[w];
+            const mon = w => { const i = MONTHS.indexOf((w || '').slice(0, 3)); return i > -1 && /^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)$/.test(w) ? i : -1; };
+            let mi = -1, dn, yr;
+            if ((m = s.match(/^([a-z]+) (?:the )?(\d{1,2}|[a-z]+)(?: (\d{4}))?$/)) && mon(m[1]) > -1 && dayNum(m[2])) [mi, dn, yr] = [mon(m[1]), dayNum(m[2]), m[3]];
+            else if ((m = s.match(/^(?:the )?(\d{1,2}|[a-z]+) of ([a-z]+)(?: (\d{4}))?$/)) && mon(m[2]) > -1 && dayNum(m[1])) [mi, dn, yr] = [mon(m[2]), dayNum(m[1]), m[3]];
+            if (mi > -1) {
+                const d = new Date(yr ? +yr : t0.getFullYear(), mi, dn);
+                return d.getMonth() === mi ? (yr ? d : fix(d)) : null;
+            }
+            if ((m = s.match(/^(?:the )?(\d{1,2}|[a-z]+)$/)) && dayNum(m[1]) && dayNum(m[1]) <= 31) {   // "the 15th": this month, or next if it's past
+                let d = new Date(t0.getFullYear(), t0.getMonth(), dayNum(m[1]));
+                if (d < t0) d = new Date(t0.getFullYear(), t0.getMonth() + 1, dayNum(m[1]));
+                return d.getDate() === dayNum(m[1]) ? d : null;
+            }
+            return null;
+        }
+
+        // How long: "two weeks", "a couple of weeks", "3 days", "a month", "the rest of the month", "this week", "next week", "this weekend".
+        function spanEnd(s) {
+            s = s.replace(/^(for|over)\s+/, '').trim();
+            let m;
+            if ((m = s.match(/^(?:a )?(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|couple|few)( of)? (day|week|month|year)s?$/))) {
+                const n = num(m[1]);
+                if (m[3] === 'month') return plus(new Date(t0.getFullYear(), t0.getMonth() + n, t0.getDate()), -1);
+                if (m[3] === 'year') return plus(new Date(t0.getFullYear() + n, t0.getMonth(), t0.getDate()), -1);
+                return plus(t0, n * (m[3] === 'week' ? 7 : 1) - 1);
+            }
+            if (/^((the )?rest of (the|this) month|this month|the month|end of (the )?month)$/.test(s)) return new Date(t0.getFullYear(), t0.getMonth() + 1, 0);
+            if (/^((the )?rest of (the|this) week|this week|the week|end of (the )?week)$/.test(s)) return plus(t0, 6 - wdIndex(t0));
+            if (/^((the )?rest of (the|this) year|this year|end of (the )?year)$/.test(s)) return new Date(t0.getFullYear(), 11, 31);
+            return null;
+        }
+
+        let m;
+        // Spans that don't start today.
+        if (/^(this )?weekend$/.test(v)) { const sat = plus(t0, (5 - wdIndex(t0) + 7) % 7); return wdIndex(t0) === 6 ? one(t0) : range(sat, plus(sat, 1)); }
+        if (v === 'next weekend') { const sat = plus(t0, (5 - wdIndex(t0) + 7) % 7 + 7); return range(sat, plus(sat, 1)); }
+        if (v === 'next week') { const mon = plus(t0, 7 - wdIndex(t0)); return range(mon, plus(mon, 6)); }
+        if (v === 'next month') return range(new Date(t0.getFullYear(), t0.getMonth() + 1, 1), new Date(t0.getFullYear(), t0.getMonth() + 2, 0));
+        if ((m = v.match(/^(?:from |between )?(.+?) (?:to|through|thru|until|till|til|and|-) (.+)$/)) && !/^(every|each)\b/.test(v) && !/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*s\b/.test(v)) {
+            const a = dateOf(m[1], true), b = a && dateOf(m[2], true);
+            if (a && b) { const bb = b < a ? new Date(b.getFullYear() + 1, b.getMonth(), b.getDate()) : b; return range(a, bb); }
+        }
+
+        // Weekly and monthly patterns: "every Wednesday", "Mondays and Fridays", "weekdays", "the first Sunday of the month".
+        let wds = [];
+        if (/\bweekdays\b/.test(v.replace(/\s(for|over|until|till|til|through|thru)\s.+$/, ''))) wds = [0, 1, 2, 3, 4];
+        else if (/\bweekends\b|\bevery weekend\b/.test(v)) wds = [5, 6];
+        else (v.replace(/\s(for|over|until|till|til|through|thru)\s.+$/, '').match(DAYRE) || []).forEach(w => { const i = DAYIDX[w.slice(0, 3)]; if (!wds.includes(i)) wds.push(i); });
+        const plural = /\b(mon|tues?|wednes|thurs?|fri|satur|sun)days\b|\bweekdays\b|\bweekends\b/.test(v);
+        const every = /\b(every|each)\b/.test(v);
+        // An end: "every Wednesday for a month", "Tuesdays until Christmas".
+        let rest = v, end = null;
+        const cut = v.match(/\s(for|over|until|till|til|through|thru)\s(.+)$/);
+        if (cut) {
+            end = /^(for|over)$/.test(cut[1]) ? spanEnd(cut[2]) : dateOf(cut[2]);
+            if (end) rest = v.slice(0, cut.index).trim();
+        }
+        if ((m = rest.match(/^(?:on )?(?:the |every |each )?(first|second|third|fourth|last|[1-4]) ([a-z]+?)s? (?:of|in) (?:the |every |each )?month$/)) || (m = rest.match(/^(?:every|each) (first|second|third|fourth|last|[1-4]) ([a-z]+?)s?$/))) {
+            const wd = DAYIDX[m[2].slice(0, 3)];
+            if (wd !== undefined && !end) return { sched: { type: 'nth', occ: [ORDW[m[1]]], wds: [wd], recurring: true, month: monthKey(t0) }, label: `on the ${m[1] === 'last' ? 'last' : occLabels.find(([n]) => n === ORDW[m[1]])[1]} ${weekDays[wd]} of every month` };
+        }
+        if (/^(every ?day|daily|each day|all week|every single day)$/.test(rest)) return end ? range(t0, end) : { sched: { type: 'daily' }, label: 'every day' };
+        if (wds.length && (every || plural) && /^(every |each |on )?((the )?(mon|tue|wed|thu|fri|sat|sun|weekday|weekend)[a-z]*( and | & | or |,? ?))+$/.test(rest + ' ')) {
+            const sched = Object.assign({ type: 'days', wds: wds.slice().sort() }, end ? { end: dateKey(end) } : {});
+            return { sched, label: `every ${dayList(sched.wds)}${end ? ' until ' + md(end) : ''}` };
+        }
+        // Yearly: "every December 31", "every year on March 3", "yearly on the 4th of July".
+        if ((m = v.match(/^(?:every year on |each year on |yearly on |annually on |every |each )(.+?)(?: every year| each year| yearly| annually)?$/)) || (m = v.match(/^(.+?) (?:every year|each year|yearly|annually)$/))) {
+            const d = dateOf(m[1]);
+            if (d && !/^(next|this|coming)|^(mon|tue|wed|thu|fri|sat|sun)/.test(m[1])) return { sched: { type: 'date', date: dateKey(d), yearly: true }, label: `every year on ${md(d)}` };
+        }
+
+        // "until Christmas", "through Friday", "by the 31st".
+        if ((m = v.match(/^(?:until|till|til|through|thru|up to|up until|by)\s+(.+)$/))) { const d = dateOf(m[1]); if (d) return range(t0, d); }
+        const span = spanEnd(v);
+        if (span) return range(t0, span);
+        const d = dateOf(v);
+        if (d) return one(d);
+        return { unknown: true };
+    }
+
+    const api = { parseWhen, cadenceLabels, rhythmLabels, nameCadence, listHasMonthly, listDue, listItemsOn, weeklyListLoad, assignWeekly, assignList, evenOutMonth, describeList, pointSurfaces, pointApplies, pointExpired, describePoint, surfacedPoints, leastLoadedNthWeekday, rangeMatches, describeRange, leastLoadedWeekdays, weekDays, occLabels, pad2, dateKey, monthKey, wdIndex, parseDateKey, nthMatches, dateMatches, monthlyApplies, describeRule, dayLoad, assignSpread };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else Object.assign(root, api);
 })(typeof window !== 'undefined' ? window : globalThis);

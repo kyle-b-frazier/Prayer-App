@@ -284,24 +284,11 @@ function viewedDate() { return parseDateKey(selDate); }
     const text = (q.get('add') || q.get('point') || '').trim();
     if (!text) return;
     const pending = { text: text.slice(0, 500), at: Date.now() };
-    if (q.get('point')) Object.assign(pending, { kind: 'point', who: (q.get('for') || '').trim().slice(0, 120), days: Math.max(0, Math.min(366, spokenDays(q.get('days')))) });
+    if (q.get('point')) Object.assign(pending, { kind: 'point', who: (q.get('for') || '').trim().slice(0, 120), when: (q.get('when') || q.get('days') || '').trim().slice(0, 120) });
     else pending.date = /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') || '') ? q.get('date') : dateKey(new Date());
     try { localStorage.setItem('pendingAdd', JSON.stringify(pending)); } catch (e) {}
     history.replaceState(null, '', location.pathname + location.hash);   // so a reload doesn't add it again
 })();
-
-// "14", "Today", "Two weeks", "a month", "3 days", "Whenever they come up" → number of days (0 = whenever).
-function spokenDays(v) {
-    v = String(v || '').toLowerCase().trim();
-    if (/^\d+$/.test(v)) return parseInt(v, 10);
-    if (!v || /whenever|always|ongoing/.test(v)) return 0;
-    if (/today|tonight/.test(v)) return 1;
-    const words = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, couple: 2, few: 3 };
-    const m = v.match(/(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|couple|few)?\s*(?:of\s+)?(day|week|month)s?/);
-    if (!m) return 0;
-    const n = m[1] ? (/^\d+$/.test(m[1]) ? parseInt(m[1], 10) : words[m[1]]) : 1;
-    return n * { day: 1, week: 7, month: 30 }[m[2]];
-}
 
 // ---- Finding a person by a spoken name ("Tom Malcolm" → Tom Malkemes) ----
 const NAME_FILLER = new Set(['and', 'the', 'family', 'pastor', 'mr', 'mrs', 'ms', 'dr', 'for', 'to', 'of']);
@@ -350,30 +337,50 @@ function matchPeople(db, who) {
     }).filter(Boolean).sort((a, b) => b.score - a.score);
 }
 
-function addPointTo(db, target, text, days) {
+function addPointTo(db, target, text, w) {
     const today = dateKey(new Date());
-    const end = dateKey(new Date(Date.now() + (days - 1) * 864e5));
-    const sched = days === 1 ? { type: 'date', date: today, yearly: false } : days > 1 ? { type: 'range', start: today, end } : null;
     const copies = target.group ? weekDays.flatMap(d => db[d].filter(x => x.groupId === target.group)) : [target.p];
     copies.forEach(p => {
         p.subs = p.subs || [];
-        p.subs.push(Object.assign({ id: Date.now() + Math.random(), text, date: today }, sched ? { sched } : {}));
+        p.subs.push(Object.assign({ id: Date.now() + Math.random(), text, date: today }, w.sched ? { sched: w.sched } : {}));
     });
-    return days > 1 ? `every day until ${shortDate(end)}` : days === 1 ? 'today' : `whenever ${target.text} comes up`;
+    return w.sched ? w.label : `whenever ${target.text} comes up`;
+}
+
+// A prayer of its own, scheduled by the spoken "when".
+function addOwnPrayer(db, text, w) {
+    const today = dateKey(new Date()), month = today.slice(0, 7);
+    const r = w.sched || { type: 'date', date: today, yearly: false };
+    const id = Date.now();
+    if (r.type === 'daily') db.everyday.push({ id, text, subs: [] });
+    else if (r.type === 'days' && r.wds.length === 1) db[weekDays[r.wds[0]]].push({ id, text, subs: [] });
+    else if (r.type === 'days') r.wds.forEach(i => db[weekDays[i]].push({ id: id + Math.random(), groupId: id, text, subs: [], isSpecial: true }));
+    else db.monthly.push({ id, text, subs: [], month, assigned: {}, rule: r.type === 'nth' ? { type: 'nth', occ: r.occ, wds: r.wds, recurring: true } : r });
+    return w.sched ? w.label : 'today';
 }
 
 function applyPendingPoint(p) {
     const db = getDB();
     const finish = msg => { selDate = dateKey(new Date()); currentDay = weekDays[wdIndex(new Date())]; showTab('today'); showToast(msg); };
+    const raw = p.when !== undefined ? p.when : String(p.days || '');
+    const w = parseWhen(raw);
+    if (w.unknown) {
+        // Couldn't read the "when": ask, with the common answers.
+        const retry = v => applyPendingPoint(Object.assign({}, p, { when: v }));
+        return showModal(`When should “${p.text}” come up? I didn't understand “${raw}”.`, [
+            { text: 'Today', action: () => retry('today') },
+            { text: 'Every day for two weeks', action: () => retry('two weeks') },
+            { text: 'Every day for a month', action: () => retry('a month') },
+            ...(p.who ? [{ text: 'Whenever they come up', action: () => retry('whenever') }] : []),
+            { text: 'Cancel', isCancel: true, action: () => {} }
+        ]);
+    }
     const asOwn = () => {
-        const days = Math.max(1, p.days);
-        const today = dateKey(new Date()), end = dateKey(new Date(Date.now() + (days - 1) * 864e5));
-        db.monthly.push({ id: Date.now(), text: p.who ? `${p.who}: ${p.text}` : p.text, subs: [], month: today.slice(0, 7), assigned: {},
-            rule: days > 1 ? { type: 'range', start: today, end } : { type: 'date', date: today, yearly: false } });
+        const label = addOwnPrayer(db, p.who ? `${p.who}: ${p.text}` : p.text, w);
         saveDB(db);
-        finish(days > 1 ? `Added, every day until ${shortDate(end)}` : 'Added for today');
+        finish(`Added, ${label}`);
     };
-    const put = t => { const when = addPointTo(db, t, p.text, p.days); saveDB(db); finish(`Added to ${t.text}, ${when}`); };
+    const put = t => { const when = addPointTo(db, t, p.text, w); saveDB(db); finish(`Added to ${t.text}, ${when}`); };
     // No one named ("", "nobody", "me", "skip"): it's a prayer of its own, no need to ask.
     if (!p.who || /^(no ?one|nobody|none|no|nothing|skip|me|myself|n\/a)$/i.test(p.who)) { p.who = ''; return asOwn(); }
     const hits = matchPeople(db, p.who);
