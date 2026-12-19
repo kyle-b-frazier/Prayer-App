@@ -284,10 +284,20 @@ function viewedDate() { return parseDateKey(selDate); }
 // It waits (in localStorage, so a sign-in can happen first) until your prayers have loaded, then is added once.
 (function takeAddFromLink() {
     const q = new URLSearchParams(location.search);
-    const text = (q.get('add') || q.get('point') || '').trim();
+    // Names are read loosely ("Days", " days", "when"), and a link whose & were encoded twice is unpacked.
+    const params = {};
+    const seen = [];
+    const take = (k, v) => { k = k.toLowerCase().replace(/[^a-z]/g, ''); seen.push(v && v.trim() ? k : k + ' (empty)'); if (v && !params[k]) params[k] = v; };
+    q.forEach((v, k) => {
+        if (/[&?](for|days|when|point)=/i.test(v)) { const [head, ...rest] = v.split(/[&?](?=(?:for|days|when|point)=)/i); take(k, head); new URLSearchParams(rest.join('&')).forEach((v2, k2) => take(k2, v2)); }
+        else take(k, v);
+    });
+    const text = (params.add || params.point || '').trim();
     if (!text) return;
     const pending = { text: text.slice(0, 500), at: Date.now() };
-    if (q.get('point')) Object.assign(pending, { kind: 'point', who: (q.get('for') || '').trim().slice(0, 120), when: (q.get('when') || q.get('days') || '').trim().slice(0, 120) });
+    if (params.point) Object.assign(pending, { kind: 'point', who: (params.for || params.who || '').trim().slice(0, 120),
+        when: (params.when || params.days || params.day || params.time || params.how || params.howlong || '').trim().slice(0, 120),
+        sent: seen.join(', ') });
     else pending.date = /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') || '') ? q.get('date') : dateKey(new Date());
     try { localStorage.setItem('pendingAdd', JSON.stringify(pending)); } catch (e) {}
     history.replaceState(null, '', location.pathname + location.hash);   // so a reload doesn't add it again
@@ -367,10 +377,19 @@ function addOwnPrayer(db, text, w) {
 function applyPendingPoint(p) {
     const db = getDB();
     const finish = msg => { selDate = dateKey(new Date()); currentDay = weekDays[wdIndex(new Date())]; showTab('today'); showToast(msg); };
-    const raw = p.when !== undefined ? p.when : String(p.days || '');
+    let raw = p.when !== undefined ? p.when : String(p.days || '');
+    // No "when", but the prayer ends with one ("…that she finds a job next Tuesday"): use that.
+    if (!raw.trim()) {
+        const words = p.text.split(/\s+/);
+        for (let n = Math.min(7, words.length - 1); n >= 1 && !raw; n--) {
+            const tail = words.slice(-n).join(' '), r = parseWhen(tail);
+            const okOne = n > 1 || /^(tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)days?)$/i.test(tail.replace(/[.!?]$/, ''));
+            if (okOne && !r.unknown && r.sched && !/^(a|an|the|and|for|to|of|with|in)$/i.test(words[words.length - n])) { raw = tail; p = Object.assign({}, p, { text: words.slice(0, -n).join(' ').replace(/[\s,;:-]+(on|by|until|for|this|next)?$/i, '').trim() || p.text }); }
+        }
+    }
     const w = parseWhen(raw);
     // Nothing came through for "when": usually the Shortcut's When answer isn't wired into the link.
-    const noWhen = raw.trim() ? '' : ' (no “when” was sent)';
+    const noWhen = raw.trim() ? '' : ` (no “when” arrived${p.sent ? '; the link had: ' + p.sent : ''})`;
     if (w.unknown) {
         // Couldn't read the "when": ask, with the common answers.
         const retry = v => applyPendingPoint(Object.assign({}, p, { when: v }));
