@@ -374,7 +374,9 @@ function applyPendingPoint(p) {
         finish(days > 1 ? `Added, every day until ${shortDate(end)}` : 'Added for today');
     };
     const put = t => { const when = addPointTo(db, t, p.text, p.days); saveDB(db); finish(`Added to ${t.text}, ${when}`); };
-    const hits = matchPeople(db, p.who || '');
+    // No one named ("", "nobody", "me", "skip"): it's a prayer of its own, no need to ask.
+    if (!p.who || /^(no ?one|nobody|none|no|nothing|skip|me|myself|n\/a)$/i.test(p.who)) { p.who = ''; return asOwn(); }
+    const hits = matchPeople(db, p.who);
     const [a, b] = hits;
     // Sure enough: a close match well ahead of the rest, or a fair one far ahead ("Tom Malcolm" → Tom Malkemes).
     const lead = a && (b ? a.score - b.score : 1);
