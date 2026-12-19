@@ -284,11 +284,24 @@ function viewedDate() { return parseDateKey(selDate); }
     const text = (q.get('add') || q.get('point') || '').trim();
     if (!text) return;
     const pending = { text: text.slice(0, 500), at: Date.now() };
-    if (q.get('point')) Object.assign(pending, { kind: 'point', who: (q.get('for') || '').trim().slice(0, 120), days: Math.max(0, Math.min(366, parseInt(q.get('days'), 10) || 0)) });
+    if (q.get('point')) Object.assign(pending, { kind: 'point', who: (q.get('for') || '').trim().slice(0, 120), days: Math.max(0, Math.min(366, spokenDays(q.get('days')))) });
     else pending.date = /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') || '') ? q.get('date') : dateKey(new Date());
     try { localStorage.setItem('pendingAdd', JSON.stringify(pending)); } catch (e) {}
     history.replaceState(null, '', location.pathname + location.hash);   // so a reload doesn't add it again
 })();
+
+// "14", "Today", "Two weeks", "a month", "3 days", "Whenever they come up" → number of days (0 = whenever).
+function spokenDays(v) {
+    v = String(v || '').toLowerCase().trim();
+    if (/^\d+$/.test(v)) return parseInt(v, 10);
+    if (!v || /whenever|always|ongoing/.test(v)) return 0;
+    if (/today|tonight/.test(v)) return 1;
+    const words = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, couple: 2, few: 3 };
+    const m = v.match(/(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|couple|few)?\s*(?:of\s+)?(day|week|month)s?/);
+    if (!m) return 0;
+    const n = m[1] ? (/^\d+$/.test(m[1]) ? parseInt(m[1], 10) : words[m[1]]) : 1;
+    return n * { day: 1, week: 7, month: 30 }[m[2]];
+}
 
 // ---- Finding a person by a spoken name ("Tom Malcolm" → Tom Malkemes) ----
 const NAME_FILLER = new Set(['and', 'the', 'family', 'pastor', 'mr', 'mrs', 'ms', 'dr', 'for', 'to', 'of']);
