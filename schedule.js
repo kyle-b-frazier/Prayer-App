@@ -422,6 +422,21 @@
         }
 
         let m;
+        // "the next three Tuesdays", "3 Sundays", "the next two Mondays and Thursdays": those days, ending on the last one.
+        if ((m = v.match(/^(?:for |on )?(?:the )?(?:next |coming |following )?(\d+|a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|couple|few)(?: of)?(?: the)? ((?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?(?: and | & | or |,? ?)?)+)$/)) && num(m[1])) {
+            const n = Math.min(52, num(m[1]));
+            const wl = [];
+            (m[2].match(DAYRE) || []).forEach(x => { const i = DAYIDX[x.slice(0, 3)]; if (!wl.includes(i)) wl.push(i); });
+            if (wl.length) {
+                const dates = [];
+                wl.forEach(i => { const first = plus(t0, (i - wdIndex(t0) + 7) % 7); for (let k = 0; k < n; k++) dates.push(plus(first, 7 * k)); });
+                dates.sort((x, y) => x - y);
+                const last = dates[dates.length - 1];
+                if (n === 1 && wl.length === 1) return one(dates[0]);
+                const list = dates.length <= 6 ? ' (' + dates.map((x, k) => k && x.getMonth() === dates[k - 1].getMonth() ? x.getDate() : md(x)).join(', ') + ')' : ', through ' + md(last);
+                return { sched: { type: 'days', wds: wl.slice().sort(), end: dateKey(last) }, label: `on the next ${n} ${dayList(wl.slice().sort())}${wl.length > 1 || n > 1 ? 's' : ''}`.replace(/ & (\w+)s$/, 's & $1s') + list };
+            }
+        }
         // Spans that don't start today.
         if (/^(this )?weekend$/.test(v)) { const sat = plus(t0, (5 - wdIndex(t0) + 7) % 7); return wdIndex(t0) === 6 ? one(t0) : range(sat, plus(sat, 1)); }
         if (v === 'next weekend') { const sat = plus(t0, (5 - wdIndex(t0) + 7) % 7 + 7); return range(sat, plus(sat, 1)); }

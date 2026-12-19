@@ -364,6 +364,8 @@ test('parseWhen reads spoken dates, weekdays and spans', () => {
     assert.strictEqual(P('the first Sunday of every month').sched.type, 'nth');
     assert.deepStrictEqual(P('every March 3rd').sched, { type: 'date', date: '2027-03-03', yearly: true });
     assert.ok(P('every other week').unknown);
+    assert.deepStrictEqual(P('the next three Tuesdays').sched, { type: 'days', wds: [1], end: '2027-01-05' });
+    assert.deepStrictEqual(P('next 2 Mondays and Thursdays').sched, { type: 'days', wds: [0, 3], end: '2026-12-31' });
     // a days point with an end stops after it
     const pt = { sched: { type: 'days', wds: [2], end: '2027-01-18' } };
     assert.ok(S.pointApplies(pt, new Date(2027, 0, 13)));
