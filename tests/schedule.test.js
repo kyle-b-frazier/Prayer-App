@@ -347,3 +347,33 @@ test('a name added to a list in its first month still comes up that month', () =
     assert.equal(Object.keys(l.assigned['2027-01']).length, before + 1, 'nobody else is pulled in');
 });
 
+
+test('a person or a sub-list can have its own rhythm in an ordinary list', () => {
+    const l = { id: 1, cadence: 'month', secCad: { Pastors: 'week' }, names: [
+        { id: 1, text: 'A', section: 'Pastors' }, { id: 2, text: 'B', section: 'Pastors', own: 'quarter' }, { id: 3, text: 'C' }, { id: 4, text: 'D', own: 'week' }] };
+    assert.deepStrictEqual(l.names.map(n => S.nameCadence(l, n)), ['week', 'quarter', 'month', 'week']);
+    assert.deepStrictEqual(l.names.map(n => S.cadenceSource(l, n)), ['section', 'own', 'list', 'own']);
+    // weekly ones get a weekday; the rest are spread through the month
+    const db = Object.assign(emptyDB(), { lists: [l] });
+    S.assignWeekly(db, l, true);
+    S.assignList(db, l, 2027, 0, 1);
+    assert.ok(l.names[0].wd !== undefined && l.names[3].wd !== undefined && l.names[2].wd === undefined);
+    const jan = l.assigned['2027-01'];
+    assert.strictEqual((jan[3] || []).length, 1);
+    assert.ok(!jan[1] && !jan[4]);
+    let weeks = 0;
+    for (let d = 1; d <= 31; d++) if (S.listItemsOn(db, new Date(2027, 0, d)).some(x => x.name.id === 1)) weeks++;
+    assert.ok(weeks >= 4 && weeks <= 5);
+});
+
+test('extra prayer for a season brings a person up on top of their usual turn', () => {
+    const n = { id: 5, text: 'Tim and Ashley', boost: { type: 'range', start: '2027-01-04', end: '2027-01-10' } };
+    const l = { id: 2, cadence: 'week', names: [n] };
+    const db = Object.assign(emptyDB(), { lists: [l] });
+    S.assignWeekly(db, l, true);
+    const on = d => S.listItemsOn(db, d).some(x => x.name.id === 5) || S.surfacedPoints(db, d).some(x => x.p.id === 5 && x.boost);
+    for (let d = 4; d <= 10; d++) assert.ok(on(new Date(2027, 0, d)), 'day ' + d);
+    const after = [11, 12, 13, 14, 15, 16, 17].filter(d => on(new Date(2027, 0, d)));
+    assert.strictEqual(after.length, 1);   // back to once a week
+    assert.ok(S.pointExpired({ sched: n.boost }, '2027-01-11'));
+});

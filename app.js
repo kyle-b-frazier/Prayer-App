@@ -293,6 +293,7 @@ function ensureSpreadAssignments(db, viewDate) {
     if (db.monthly.length !== before) changed = true;
     // Scheduled points remove themselves once they can't come up again.
     ['everyday', ...weekDays, 'monthly'].map(k => db[k] || []).concat(db.lists.map(l => l.names)).forEach(arr => arr.forEach(p => {
+        if (p.boost && pointExpired({ sched: p.boost }, todayKey)) { delete p.boost; changed = true; }   // a season of extra prayer that's over
         if (!p.subs || !p.subs.some(s => pointExpired(s, todayKey))) return;
         p.subs = p.subs.filter(s => !pointExpired(s, todayKey));
         changed = true;
@@ -584,6 +585,45 @@ function changePointWhen(dk, pi, si, prefill) {
     setTimeout(() => field.focus(), 50);
 }
 
+// Extra prayer for one person for a while, on top of their usual turn: "every day until Easter".
+function editBoost(listId, nameId) {
+    const db0 = getDB();
+    const l0 = db0.lists.find(x => x.id === listId), n0 = l0 && l0.names.find(x => x.id === nameId);
+    if (!n0) return;
+    const apply = sched => {
+        const db = getDB(), snap = snapshotNow();
+        const n = (db.lists.find(x => x.id === listId) || { names: [] }).names.find(x => x.id === nameId);
+        if (!n) return;
+        if (sched) n.boost = JSON.parse(JSON.stringify(sched)); else delete n.boost;
+        commitWithUndo(db, snap, sched ? `${n.text}: extra prayer, ${describeExtra(sched)}` : `${n.text}: back to ${rhythmLabels[nameCadence(l0, n)].toLowerCase()} only`);
+        renderCurrent();
+    };
+    const usual = rhythmLabels[nameCadence(l0, n0)].toLowerCase();
+    showModal(`Pray more often for ${n0.text}\nOn top of their usual ${usual} turn.${n0.boost ? '\nNow: ' + describeExtra(n0.boost) : ''}`, [
+        { text: 'Save', bg: 'var(--gold)', color: 'white', action: val => {
+            const w = parseWhen(val || '');
+            if (w.unknown || !w.sched) { showToast(w.unknown ? `I didn't understand “${val}”. Try “every day until Easter”.` : 'Say when, like “every day for a month”.'); return editBoost(listId, nameId); }
+            apply(w.sched);
+        } },
+        ...(n0.boost ? [{ text: 'Stop the extra prayer', action: () => apply(null) }] : []),
+        { text: 'Cancel', isCancel: true, action: () => {} }
+    ], true, '');
+    const field = document.getElementById('modalField');
+    field.placeholder = 'every day until Easter, Mon & Thu for a month…';
+    field.setAttribute('autocapitalize', 'off');
+    const preview = document.createElement('div');
+    preview.className = 'when-preview';
+    field.after(preview);
+    const show = () => {
+        const v = field.value.trim();
+        const w = v ? parseWhen(v) : null;
+        preview.textContent = !w ? '' : w.unknown || !w.sched ? 'Not sure what that means yet…' : '→ ' + w.label.replace(/^on /, 'On ').replace(/^\w/, c => c.toUpperCase());
+        preview.classList.toggle('unsure', !!(w && (w.unknown || !w.sched)));
+    };
+    field.addEventListener('input', show);
+    setTimeout(() => field.focus(), 50);
+}
+
 window.onDataReady = signedIn => {
     let p = null;
     try { p = JSON.parse(localStorage.getItem('pendingAdd') || 'null'); } catch (e) {}
@@ -833,8 +873,11 @@ function renderPrayers() {
             menu: `openListNameMenu(${list.id}, ${name.id})` })) },
         { label: 'This month', key: 'monthly', items: monthlyToday.filter(m => m.rule.type !== 'range' && !oneOff(m)).map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
         { label: 'This season', key: 'monthly', items: monthlyToday.filter(m => m.rule.type === 'range').map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
-        { label: 'Prayer points', key: 'points', items: surfacedPoints(db, vDate).map(x => x.list
-            ? { p: x.p, key: 'list', only: x.subs, meta: nameLabel(x.list, x.p), menu: `openListNameMenu(${x.list.id}, ${x.p.id})` }
+        { label: 'Praying more this season', key: 'points', items: surfacedPoints(db, vDate).filter(x => x.boost && !x.subs.length).map(x => x.list
+            ? { p: x.p, key: 'list', only: [], meta: `${nameLabel(x.list, x.p)} · Extra: ${describeExtra(x.boost)}`, menu: `openListNameMenu(${x.list.id}, ${x.p.id})` }
+            : { p: x.p, key: x.key, only: [], meta: 'Extra: ' + describeExtra(x.boost) }) },
+        { label: 'Prayer points', key: 'points', items: surfacedPoints(db, vDate).filter(x => x.subs.length).map(x => x.list
+            ? { p: x.p, key: 'list', only: x.subs, meta: nameLabel(x.list, x.p) + (x.boost ? ` · Extra: ${describeExtra(x.boost)}` : ''), menu: `openListNameMenu(${x.list.id}, ${x.p.id})` }
             : { p: x.p, key: x.key, only: x.subs }) },
         { label: `${currentDay}s`, key: currentDay, drag: true, items: own(currentDay, db[currentDay].filter(p => !p.isSpecial)) },
         { label: 'Several days a week', key: currentDay, drag: true, items: db[currentDay].filter(p => p.isSpecial).map(p => ({ p, key: currentDay, meta: specialDays(p.groupId) })) }

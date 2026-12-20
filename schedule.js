@@ -103,6 +103,14 @@
         return false;
     }
 
+    // A season of extra prayer, in words that read mid-sentence: "every day until Mar 28".
+    function describeExtra(r) {
+        const md = k => parseDateKey(k).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        if (r.type === 'range') return r.start <= dateKey(new Date()) ? `every day until ${md(r.end)}` : `every day ${md(r.start)} – ${md(r.end)}`;
+        if (r.type === 'date') return 'on ' + md(r.date);
+        return describePoint(r).replace(/^(Every|The|Until)\b/, w => w.toLowerCase());
+    }
+
     function describePoint(r) {
         if (r.type === 'daily') return 'Every day';
         if (r.type === 'days') return 'Every ' + r.wds.slice().sort().map(i => weekDays[i].substring(0, 3)).join(', ') + (r.end ? ' until ' + parseDateKey(r.end).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
@@ -130,12 +138,14 @@
         db.monthly.forEach(m => { if (monthlyApplies(m, d)) shown.add('m' + m.id); });
         const out = [];
         listItemsOn(db, d).forEach(x => shown.add('l' + x.list.id + ':' + x.name.id));
+        // A prayer comes up off its usual days for a scheduled point, or for extra prayer in a season (p.boost).
         const consider = (p, key, t, list) => {
             if (shown.has(t)) return;
             const subs = (p.subs || []).filter(s => pointSurfaces(s, d));
-            if (!subs.length) return;
+            const boost = p.boost && pointApplies({ sched: p.boost }, d) ? p.boost : null;
+            if (!subs.length && !boost) return;
             shown.add(t);
-            out.push(list ? { p, key, subs, list } : { p, key, subs });
+            out.push(Object.assign({ p, key, subs }, list ? { list } : {}, boost ? { boost } : {}));
         };
         weekDays.forEach(w => { if (w !== today) (db[w] || []).forEach(p => consider(p, w, tag(p))); });
         db.monthly.forEach(m => consider(m, 'monthly', 'm' + m.id));
@@ -223,9 +233,18 @@
     const cadenceLabels = { week: 'Each once a week', month: 'Each once a month', twice: 'Each twice a month', quarter: 'Each every 3 months', each: 'Each on their own rhythm' };
     const rhythmLabels = { week: 'Weekly', twice: 'Twice a month', month: 'Monthly', quarter: 'Every 3 months' };
 
-    // The rhythm one name follows: its own in a per-person list, else the list's.
+    // A name's rhythm: in a per-person list, its own; otherwise its own override (name.own), then its
+    // sub-list's (list.secCad[section]), then the list's.
     function nameCadence(list, n) {
-        return list.cadence === 'each' ? (rhythmLabels[n.cadence] ? n.cadence : 'month') : list.cadence;
+        if (list.cadence === 'each') return rhythmLabels[n.cadence] ? n.cadence : 'month';
+        if (rhythmLabels[n.own]) return n.own;
+        const sc = n.section && list.secCad && list.secCad[n.section];
+        return rhythmLabels[sc] ? sc : list.cadence;
+    }
+    // Where a name's rhythm comes from, for labels: 'own', 'section' or 'list'.
+    function cadenceSource(list, n) {
+        if (list.cadence === 'each' || rhythmLabels[n.own]) return 'own';
+        return n.section && list.secCad && rhythmLabels[list.secCad[n.section]] ? 'section' : 'list';
     }
     const isWeekly = (l, n) => nameCadence(l, n) === 'week';
     // Whether any of the list's names are placed by month (anything but weekly).
@@ -355,7 +374,7 @@
     }
 
 
-    const api = { EXTRA_TYPES, cadenceLabels, rhythmLabels, nameCadence, listHasMonthly, listDue, listItemsOn, weeklyListLoad, assignWeekly, assignList, evenOutMonth, describeList, pointSurfaces, pointApplies, pointExpired, describePoint, surfacedPoints, leastLoadedNthWeekday, rangeMatches, describeRange, leastLoadedWeekdays, weekDays, occLabels, pad2, dateKey, monthKey, wdIndex, parseDateKey, nthMatches, dateMatches, monthlyApplies, describeRule, dayLoad, assignSpread };
+    const api = { describeExtra, cadenceSource, EXTRA_TYPES, cadenceLabels, rhythmLabels, nameCadence, listHasMonthly, listDue, listItemsOn, weeklyListLoad, assignWeekly, assignList, evenOutMonth, describeList, pointSurfaces, pointApplies, pointExpired, describePoint, surfacedPoints, leastLoadedNthWeekday, rangeMatches, describeRange, leastLoadedWeekdays, weekDays, occLabels, pad2, dateKey, monthKey, wdIndex, parseDateKey, nthMatches, dateMatches, monthlyApplies, describeRule, dayLoad, assignSpread };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else Object.assign(root, api);
 })(typeof window !== 'undefined' ? window : globalThis);

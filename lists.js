@@ -52,7 +52,21 @@ function placeNewNames(db, list) {
 function nameWhen(list, name) {
     const cad = nameCadence(list, name);
     const when = cad === 'week' ? (name.wd === undefined ? '' : weekDays[name.wd] + 's') : nextDateText(list, name);
-    return list.cadence === 'each' ? [rhythmLabels[cad], when].filter(Boolean).join(' · ') : when;
+    const showRhythm = list.cadence === 'each' || cadenceSource(list, name) !== 'list';
+    const extra = name.boost ? 'Extra: ' + describeExtra(name.boost) : '';
+    return [showRhythm ? rhythmLabels[cad] : '', when, extra].filter(Boolean).join(' · ');
+}
+
+// Clear a name's coming days (keeping ones already past) so it's placed afresh by its new rhythm.
+function replaceNames(db, l, ids) {
+    const today = dateKey(new Date());
+    Object.values(l.assigned || {}).forEach(a => ids.forEach(id => {
+        if (!a[id]) return;
+        a[id] = a[id].filter(k => k < today);
+        if (!a[id].length) delete a[id];
+    }));
+    l.names.forEach(n => { if (ids.includes(n.id) && nameCadence(l, n) !== 'week') delete n.wd; });
+    placeNewNames(db, l);
 }
 
 function nextDateText(list, name) {
@@ -245,10 +259,13 @@ function openSectionMenu(listId, i) {
     const sec = l && listSections(l)[i];
     if (!sec) return;
     const later = fn => () => setTimeout(fn, 250);
+    const secCad = l.cadence !== 'each' && l.secCad && rhythmLabels[l.secCad[sec]] ? l.secCad[sec] : null;
     showModal(sec, [
+        { text: l.cadence === 'each' ? 'How often for everyone in it…' : `How often: ${secCad ? rhythmLabels[secCad] : 'same as ' + l.name}`, action: later(() => chooseSectionRhythm(listId, sec)) },
         { text: "Rename", action: later(() => askSectionName('Rename sub-list:', sec, name => {
             l.sections = listSections(l).map(x => x === sec ? name : x).filter((x, j, a) => a.indexOf(x) === j);
             l.names.forEach(n => { if (n.section === sec) n.section = name; });
+            if (l.secCad && l.secCad[sec]) { l.secCad[name] = l.secCad[sec]; delete l.secCad[sec]; }
             saveDB(db);
             renderCurrent();
         })) },
@@ -256,6 +273,7 @@ function openSectionMenu(listId, i) {
             const snap = snapshotNow();
             l.sections = listSections(l).filter(x => x !== sec);
             l.names.forEach(n => { if (n.section === sec) delete n.section; });
+            if (l.secCad && l.secCad[sec]) { delete l.secCad[sec]; replaceNames(db, l, l.names.map(n => n.id)); }
             commitWithUndo(db, snap, `${sec} removed; its names stay in ${l.name}`);
             renderCurrent();
         }},
@@ -324,7 +342,8 @@ function openListNameMenu(listId, nameId) {
         ], true, n.text)) }
     ];
     opts.push({ text: "Add a point", action: later(() => addListPoint(listId, nameId)) });
-    if (l.cadence === 'each') opts.push({ text: `How often: ${rhythmLabels[nameCadence(l, n)]}`, action: later(() => chooseRhythm(listId, nameId)) });
+    opts.push({ text: `How often: ${rhythmLabels[nameCadence(l, n)]}${l.cadence !== 'each' && cadenceSource(l, n) !== 'own' ? ' (as ' + (cadenceSource(l, n) === 'section' ? n.section : l.name) + ')' : ''}`, action: later(() => chooseRhythm(listId, nameId)) });
+    opts.push({ text: n.boost ? `Extra prayer: ${describeExtra(n.boost)}` : 'Pray more often for a while…', action: later(() => editBoost(listId, nameId)) });
     opts.push({ text: n.section ? `Move to another sub-list` : `Move to a sub-list`, action: later(() => moveNameToSection(listId, nameId)) });
     if (!(currentView === 'lists' && openListId === listId)) opts.push({ text: `Open ${l.name}`, action: () => showLists(listId) });
     opts.push({ text: "Remove from list", bg: 'var(--terracotta)', color: 'white', action: () => {
@@ -337,30 +356,54 @@ function openListNameMenu(listId, nameId) {
     showModal(n.text, opts);
 }
 
-// Pick how often one person in a per-person list comes up.
+// Pick how often one person comes up. In a per-person list it's theirs; in any other list it overrides
+// the list (or sub-list) for just them, and "Same as …" goes back to following it.
 function chooseRhythm(listId, nameId) {
     const db = getDB();
     const l = db.lists.find(x => x.id === listId);
     const n = l && l.names.find(x => x.id === nameId);
     if (!n) return;
-    const cur = nameCadence(l, n);
-    const opts = RHYTHM_OPTS.map(([v, label]) => ({ text: (v === cur ? '✓ ' : '') + label, action: () => {
-        if (v === cur) return;
-        n.cadence = v;
-        // Keep the days already prayed; place them afresh from today on.
-        const today = dateKey(new Date());
-        Object.values(l.assigned || {}).forEach(a => {
-            if (!a[n.id]) return;
-            a[n.id] = a[n.id].filter(k => k < today);
-            if (!a[n.id].length) delete a[n.id];
-        });
-        placeNewNames(db, l);
-        saveDB(db);
+    const each = l.cadence === 'each';
+    const cur = nameCadence(l, n), mine = each || cadenceSource(l, n) === 'own';
+    const groupName = n.section && l.secCad && rhythmLabels[l.secCad[n.section]] ? n.section : l.name;
+    const set = v => {
+        const snap = snapshotNow();
+        if (each) n.cadence = v; else if (v) n.own = v; else delete n.own;
+        replaceNames(db, l, [n.id]);
+        commitWithUndo(db, snap, `${n.text}: ${rhythmLabels[nameCadence(l, n)].toLowerCase()}`);
         renderCurrent();
-        showToast(`${n.text}: ${rhythmLabels[v].toLowerCase()}`);
-    }}));
-    opts.push({ text: "Cancel", isCancel: true, action: () => {} });
+    };
+    const opts = RHYTHM_OPTS.map(([v, label]) => ({ text: (mine && v === cur ? '✓ ' : '') + label, action: () => { if (!(mine && v === cur)) set(v); } }));
+    if (!each) {
+        const base = Object.assign({}, n); delete base.own;
+        opts.unshift({ text: `${mine ? '' : '✓ '}Same as ${groupName} (${rhythmLabels[nameCadence(l, base)]})`, action: () => { if (mine) set(null); } });
+    }
+    opts.push({ text: 'Cancel', isCancel: true, action: () => {} });
     showModal(`How often for ${n.text}?`, opts);
+}
+
+// A sub-list's own rhythm. In a per-person list, it sets everyone in the sub-list at once.
+function chooseSectionRhythm(listId, sec) {
+    const db = getDB();
+    const l = db.lists.find(x => x.id === listId);
+    if (!l) return;
+    const ids = l.names.filter(n => n.section === sec).map(n => n.id);
+    const each = l.cadence === 'each';
+    const cur = !each && l.secCad && rhythmLabels[l.secCad[sec]] ? l.secCad[sec] : null;
+    const set = v => {
+        const snap = snapshotNow();
+        if (each) l.names.forEach(n => { if (n.section === sec) n.cadence = v; });
+        else { l.secCad = l.secCad || {}; if (v) l.secCad[sec] = v; else delete l.secCad[sec]; }
+        replaceNames(db, l, ids);
+        commitWithUndo(db, snap, `${sec}: ${v ? rhythmLabels[v].toLowerCase() : 'same as ' + l.name}`);
+        renderCurrent();
+    };
+    const listRhythm = (cadenceLabels[l.cadence] || '').replace(/^Each /, '');
+    showModal(`How often for everyone in ${sec}?` + (each ? '' : '\nAnyone with their own setting keeps it.'), [
+        ...(each ? [] : [{ text: `${cur ? '' : '✓ '}Same as ${l.name} (${listRhythm})`, action: () => { if (cur) set(null); } }]),
+        ...RHYTHM_OPTS.map(([v, label]) => ({ text: (cur === v ? '✓ ' : '') + label, action: () => { if (cur !== v) set(v); } })),
+        { text: 'Cancel', isCancel: true, action: () => {} }
+    ]);
 }
 
 // ---- New / edit list sheet ----
