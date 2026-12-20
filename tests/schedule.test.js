@@ -377,3 +377,18 @@ test('extra prayer for a season brings a person up on top of their usual turn', 
     assert.strictEqual(after.length, 1);   // back to once a week
     assert.ok(S.pointExpired({ sched: n.boost }, '2027-01-11'));
 });
+
+test('extra prayer can repeat on weekdays, with single days added and taken out', () => {
+    // Every Tue & Thu for six months, plus Sat Jan 9, minus Thu Jan 7.
+    const r = { type: 'days', wds: [1, 3], start: '2027-01-04', end: '2027-07-03', plus: ['2027-01-09'], skip: ['2027-01-07'] };
+    const on = (y, m, d) => S.pointApplies({ sched: r }, new Date(y, m, d));
+    assert.ok(on(2027, 0, 5));       // Tue
+    assert.ok(!on(2027, 0, 7));      // skipped Thu
+    assert.ok(on(2027, 0, 9));       // added Sat
+    assert.ok(!on(2027, 0, 6));      // Wed
+    assert.ok(on(2027, 5, 29));      // a Tue in June
+    assert.ok(!on(2027, 6, 6));      // after the end
+    assert.ok(!S.pointExpired({ sched: r }, '2027-07-03'));
+    assert.ok(S.pointExpired({ sched: r }, '2027-07-04'));
+    assert.ok(!S.pointExpired({ sched: Object.assign({}, r, { plus: ['2027-08-01'] }) }, '2027-07-04'));   // a later single day keeps it
+});

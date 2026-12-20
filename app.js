@@ -586,39 +586,73 @@ function changePointWhen(dk, pi, si, prefill) {
 }
 
 // Extra prayer for one person: tap the days on a calendar. They come up on those days as well as their usual turn.
+// Extra prayer for one person, on top of their usual turn. Two ways in, which can be mixed:
+// repeat on weekdays for a while (tap M–S, then how long), and/or tap single days on the calendar.
+// Tapping a repeating day takes just that day out. Saved as n.boost:
+//   {type:'days', wds, start, end?, len, plus?, skip?}  when repeating
+//   {type:'dates', dates}                                when only single days
+const BOOST_LENS = [['2w', '2 wks'], ['1m', '1 mo'], ['3m', '3 mo'], ['6m', '6 mo'], ['on', 'Ongoing']];
+function boostEnd(len, fromK) {
+    if (len === 'on') return null;
+    const d = parseDateKey(fromK);
+    if (len === '2w') d.setDate(d.getDate() + 13);
+    else { const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + parseInt(len)); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()) - 1); }
+    return dateKey(d);
+}
 function editBoost(listId, nameId) {
     const db0 = getDB();
     const l0 = db0.lists.find(x => x.id === listId), n0 = l0 && l0.names.find(x => x.id === nameId);
     if (!n0) return;
     const todayK = dateKey(new Date());
-    // Start from the days already chosen (an older "every day until…" season is turned into its days).
-    const picked = new Set();
-    if (n0.boost) {
-        if (n0.boost.type === 'dates') n0.boost.dates.forEach(k => { if (k >= todayK) picked.add(k); });
-        else for (let i = 0; i < 400; i++) {
+    const b0 = n0.boost;
+    // What's chosen so far: repeating weekdays + how long, single days added, repeating days taken out.
+    let wds = new Set(), len = '1m', start = todayK, end = null, lenTouched = false;
+    const plus = new Set(), skip = new Set();
+    if (b0 && b0.type === 'days') {
+        wds = new Set(b0.wds); start = b0.start && b0.start > todayK ? b0.start : todayK; end = b0.end || null;
+        len = b0.len || (b0.end ? '1m' : 'on');
+        (b0.plus || []).forEach(k => { if (k >= todayK) plus.add(k); });
+        (b0.skip || []).forEach(k => { if (k >= todayK) skip.add(k); });
+    } else if (b0) {
+        if (b0.type === 'dates') b0.dates.forEach(k => { if (k >= todayK) plus.add(k); });
+        else for (let i = 0; i < 400; i++) {   // an older "every day until…" season becomes its days
             const d = new Date(); d.setDate(d.getDate() + i);
-            if (pointApplies({ sched: n0.boost }, d)) picked.add(dateKey(d));
+            if (pointApplies({ sched: b0 }, d)) plus.add(dateKey(d));
         }
     }
-    const firstPicked = [...picked].sort()[0];
-    let month = firstPicked ? parseDateKey(firstPicked) : new Date();
+    const curEnd = () => lenTouched || !b0 || b0.type !== 'days' ? boostEnd(len, todayK) : end;
+    const repeats = k => wds.size && k >= start && (!curEnd() || k <= curEnd()) && wds.has(wdIndex(parseDateKey(k)));
+    const build = () => {
+        if (wds.size) {
+            const r = { type: 'days', wds: [...wds].sort(), start, len };
+            const e = curEnd(); if (e) r.end = e;
+            const pl = [...plus].filter(k => !repeats(k)).sort(), sk = [...skip].filter(repeats).sort();
+            if (pl.length) r.plus = pl;
+            if (sk.length) r.skip = sk;
+            return r;
+        }
+        return plus.size ? { type: 'dates', dates: [...plus].sort() } : null;
+    };
+    const firstPlus = [...plus].sort()[0];
+    let month = firstPlus && !wds.size ? parseDateKey(firstPlus) : new Date();
     month = new Date(month.getFullYear(), month.getMonth(), 1);
 
-    const apply = keys => {
+    const apply = r => {
         const db = getDB(), snap = snapshotNow();
         const n = (db.lists.find(x => x.id === listId) || { names: [] }).names.find(x => x.id === nameId);
         if (!n) return;
-        if (keys.length) n.boost = { type: 'dates', dates: keys.slice().sort() }; else delete n.boost;
-        commitWithUndo(db, snap, keys.length ? `${n.text}: extra prayer ${describeExtra(n.boost)}` : `${n.text}: no extra days`);
+        if (r) n.boost = r; else delete n.boost;
+        commitWithUndo(db, snap, r ? `${n.text}: extra prayer ${describeExtra(r)}` : `${n.text}: no extra days`);
         renderCurrent();
     };
     showModal(`Extra prayer for ${n0.text}`, [
-        { text: 'Save', bg: 'var(--gold)', color: 'white', action: () => apply([...picked]) },
-        ...(n0.boost ? [{ text: 'Remove all extra days', action: () => apply([]) }] : []),
+        { text: 'Save', bg: 'var(--gold)', color: 'white', action: () => apply(build()) },
+        ...(b0 ? [{ text: 'Remove all extra days', action: () => apply(null) }] : []),
         { text: 'Cancel', isCancel: true, action: () => {} }
     ]);
     const box = document.getElementById('modalInputContainer');
     const saveBtn = document.querySelector('#modalButtons button');
+    const WD = ['M', 'T', 'W', 'T', 'F', 'S', 'S'], WDL = ['Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'];
     const draw = () => {
         const y = month.getFullYear(), m = month.getMonth(), dim = new Date(y, m + 1, 0).getDate();
         const lead = wdIndex(new Date(y, m, 1));
@@ -628,25 +662,40 @@ function editBoost(listId, nameId) {
         let cells = '<span></span>'.repeat(lead);
         for (let d = 1; d <= dim; d++) {
             const k = dateKey(new Date(y, m, d)), past = k < todayK;
-            cells += `<button type="button" class="xcal-day ${picked.has(k) ? 'on' : ''} ${usual.has(k) ? 'usual' : ''} ${k === todayK ? 'today' : ''}" data-k="${k}" ${past ? 'disabled' : ''}
-                aria-pressed="${picked.has(k)}" aria-label="${esc(new Date(y, m, d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }))}${usual.has(k) ? ', their usual day' : ''}">${d}</button>`;
+            const rep = repeats(k), on = rep ? !skip.has(k) : plus.has(k);
+            cells += `<button type="button" class="xcal-day ${on ? 'on' : ''} ${rep ? 'rep' : ''} ${rep && !on ? 'skipped' : ''} ${usual.has(k) ? 'usual' : ''} ${k === todayK ? 'today' : ''}" data-k="${k}" ${past ? 'disabled' : ''}
+                aria-pressed="${on}" aria-label="${esc(new Date(y, m, d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }))}${usual.has(k) ? ', their usual day' : ''}">${d}</button>`;
         }
-        const n = picked.size, keys = [...picked].sort();
+        const r = build();
         const canBack = new Date(y, m, 1) > new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+        let summary = 'No extra days yet';
+        if (r && r.type === 'dates') summary = `${r.dates.length} extra ${r.dates.length === 1 ? 'day' : 'days'}: ${describeExtra(r).replace(/^on (\d+ days, )?/, '')}`;
+        else if (r) summary = describeExtra(r).replace(/^e/, 'E') + (r.skip ? ` (skipping ${r.skip.length})` : '');
         box.innerHTML = `
-            <p class="xcal-hint">On top of their usual ${esc(rhythmLabels[nameCadence(l, l.names.find(x => x.id === nameId))].toLowerCase())} turn. Tap the days to add them.</p>
+            <p class="xcal-hint">On top of their usual ${esc(rhythmLabels[nameCadence(l, l.names.find(x => x.id === nameId))].toLowerCase())} turn.</p>
+            <div class="xb-row"><span class="xb-label">Repeat every</span>
+                <div class="ap-chips c7">${WD.map((x, i) => `<button type="button" class="ap-chip xb-wd ${wds.has(i) ? 'on' : ''}" data-i="${i}" aria-pressed="${wds.has(i)}" aria-label="${WDL[i]}">${x}</button>`).join('')}</div></div>
+            ${wds.size ? `<div class="xb-row"><span class="xb-label">For</span>
+                <div class="ap-chips c5">${BOOST_LENS.map(([k, t]) => `<button type="button" class="ap-chip xb-len ${len === k ? 'on' : ''}" data-len="${k}" aria-pressed="${len === k}">${t}</button>`).join('')}</div></div>` : ''}
             <div class="xcal">
                 <div class="xcal-head">
                     <button type="button" class="xcal-nav" data-nav="-1" aria-label="Previous month" ${canBack ? '' : 'disabled'}>${svg('left')}</button>
                     <b>${esc(month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</b>
                     <button type="button" class="xcal-nav" data-nav="1" aria-label="Next month">${svg('right')}</button>
                 </div>
-                <div class="xcal-grid">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<span class="xcal-dow">${x}</span>`).join('')}${cells}</div>
-                <div class="xcal-key"><span class="xcal-dot"></span> their usual day</div>
+                <div class="xcal-grid">${WD.map(x => `<span class="xcal-dow">${x}</span>`).join('')}${cells}</div>
+                <div class="xcal-key"><span class="xcal-dot"></span> their usual day · tap any day to add or skip it</div>
             </div>
-            <p class="xcal-count">${n ? `${n} extra ${n === 1 ? 'day' : 'days'}: ${esc(describeExtra({ type: 'dates', dates: keys }).replace(/^on (\d+ days, )?/, ''))}` : 'No extra days yet'}</p>`;
-        if (saveBtn) saveBtn.disabled = !n && !n0.boost;
-        box.querySelectorAll('.xcal-day').forEach(b => b.onclick = () => { picked.has(b.dataset.k) ? picked.delete(b.dataset.k) : picked.add(b.dataset.k); draw(); });
+            <p class="xcal-count">${esc(summary)}</p>`;
+        if (saveBtn) saveBtn.disabled = !r && !b0;
+        box.querySelectorAll('.xb-wd').forEach(b => b.onclick = () => { const i = +b.dataset.i; wds.has(i) ? wds.delete(i) : wds.add(i); draw(); });
+        box.querySelectorAll('.xb-len').forEach(b => b.onclick = () => { len = b.dataset.len; lenTouched = true; start = todayK; draw(); });
+        box.querySelectorAll('.xcal-day').forEach(b => b.onclick = () => {
+            const k = b.dataset.k;
+            if (repeats(k)) skip.has(k) ? skip.delete(k) : skip.add(k);
+            else plus.has(k) ? plus.delete(k) : plus.add(k);
+            draw();
+        });
         box.querySelectorAll('.xcal-nav').forEach(b => b.onclick = () => { month = new Date(y, m + Number(b.dataset.nav), 1); draw(); });
     };
     draw();

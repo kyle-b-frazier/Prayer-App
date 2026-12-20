@@ -1,6 +1,6 @@
 // Network-first for the app's own files (so updates always arrive), falling back
 // to the cache when offline. Fonts and the Firebase SDK are cached as they load.
-const CACHE = 'prayers-v26';
+const CACHE = 'prayers-v27';
 const CORE = ['./', 'index.html', 'styles.css', 'app.js', 'addform.js', 'schedule.js', 'when.js', 'lists.js', 'firebase.js', 'icon.ico', 'icon-192.png', 'apple-touch-icon.png', 'manifest.webmanifest'];
 const CACHED_HOSTS = ['www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 

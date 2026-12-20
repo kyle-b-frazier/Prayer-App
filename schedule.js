@@ -76,6 +76,8 @@
         const r = s && s.sched;
         if (!r) return false;
         const k = dateKey(d);
+        if (r.skip && r.skip.includes(k)) return false;   // a repeating day taken out by hand
+        if (r.plus && r.plus.includes(k)) return true;    // a single day added by hand
         if ((r.end && k > r.end) || (r.start && k < r.start)) return false;
         if (r.type === 'daily') return true;
         if (r.type === 'days') return r.wds.includes(wdIndex(d));
@@ -95,6 +97,7 @@
     function pointExpired(s, todayKey) {
         const r = s && s.sched;
         if (!r) return false;
+        if (r.plus && r.plus.some(k => k >= todayKey)) return false;
         if (r.type === 'range' || r.type === 'until') return (r.end || r.start) < todayKey;
         if (r.type === 'dates') return r.dates.every(k => k < todayKey);
         if (r.end && r.end < todayKey) return true;
@@ -112,6 +115,13 @@
             const ks = r.dates.filter(k => k >= dateKey(new Date())), all = ks.length ? ks : r.dates;
             if (all.length <= 4) return 'on ' + all.map((k, i) => i && k.slice(0, 7) === all[i - 1].slice(0, 7) ? String(+k.slice(8)) : md(k)).join(', ').replace(/, ([^,]+)$/, ' & $1');
             return `on ${all.length} days, ${md(all[0])} – ${md(all[all.length - 1])}`;
+        }
+        if (r.type === 'days') {
+            const wds = r.wds.slice().sort(), names = wds.map(i => weekDays[i].substring(0, 3));
+            const every = wds.length === 7 ? 'every day' : 'every ' + names.join(', ').replace(/, ([^,]+)$/, ' & $1');
+            const today = dateKey(new Date());
+            const more = (r.plus || []).filter(k => k >= today).length;
+            return every + (r.start && r.start > today ? ' from ' + md(r.start) : '') + (r.end ? ' until ' + md(r.end) : '') + (more ? ` + ${more} more ${more === 1 ? 'day' : 'days'}` : '');
         }
         return describePoint(r).replace(/^(Every|The|Until)\b/, w => w.toLowerCase());
     }
