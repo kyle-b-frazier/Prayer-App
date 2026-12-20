@@ -259,9 +259,8 @@ function openSectionMenu(listId, i) {
     const sec = l && listSections(l)[i];
     if (!sec) return;
     const later = fn => () => setTimeout(fn, 250);
-    const secCad = l.cadence !== 'each' && l.secCad && rhythmLabels[l.secCad[sec]] ? l.secCad[sec] : null;
     showModal(sec, [
-        { text: l.cadence === 'each' ? 'How often for everyone in it…' : `How often: ${secCad ? rhythmLabels[secCad] : 'same as ' + l.name}`, action: later(() => chooseSectionRhythm(listId, sec)) },
+        { text: 'Change frequency', action: later(() => chooseSectionRhythm(listId, sec)) },
         { text: "Rename", action: later(() => askSectionName('Rename sub-list:', sec, name => {
             l.sections = listSections(l).map(x => x === sec ? name : x).filter((x, j, a) => a.indexOf(x) === j);
             l.names.forEach(n => { if (n.section === sec) n.section = name; });
@@ -335,7 +334,7 @@ function openListNameMenu(listId, nameId) {
         ], true, n.text)) }
     ];
     opts.push({ text: "Add a point", action: later(() => addListPoint(listId, nameId)) });
-    opts.push({ text: `How often: ${rhythmLabels[nameCadence(l, n)]}${l.cadence !== 'each' && cadenceSource(l, n) !== 'own' ? ' (as ' + (cadenceSource(l, n) === 'section' ? n.section : l.name) + ')' : ''}`, action: later(() => chooseRhythm(listId, nameId)) });
+    opts.push({ text: 'Change frequency', action: later(() => chooseRhythm(listId, nameId)) });
     opts.push({ text: n.boost ? `Extra prayer days: ${describeExtra(n.boost).replace(/^on /, '')}` : 'Add extra prayer days…', action: later(() => editBoost(listId, nameId)) });
     opts.push({ text: n.section ? `Move to another sub-list` : `Move to a sub-list`, action: later(() => moveNameToSection(listId, nameId)) });
     if (!(currentView === 'lists' && openListId === listId)) opts.push({ text: `Open ${l.name}`, action: () => showLists(listId) });
