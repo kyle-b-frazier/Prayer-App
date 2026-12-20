@@ -207,49 +207,49 @@ function renderHeader() {
 }
 
 // The Monday-to-Sunday week around the selected date, with a bar for how full each day is.
+// The weeks before and after sit just off each side, so a swipe pulls the next one in under your finger.
 function renderWeekStrip() {
     const db = getDB();
     const sel = parseDateKey(selDate);
     const mon = new Date(sel.getFullYear(), sel.getMonth(), sel.getDate() - wdIndex(sel));
-    const days = weekDays.map((_, i) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i));
-    const loads = days.map(d => dayLoad(db, d));
-    const max = Math.max(1, ...loads);
+    const weeks = [-1, 0, 1].map(w => weekDays.map((_, i) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 7 * w + i)));
+    const loads = weeks.map(days => days.map(d => dayLoad(db, d)));
+    const max = Math.max(1, ...loads[1]);
+    const week = (days, w) => `<div class="wk-week" ${w !== 1 ? 'aria-hidden="true"' : ''}>` + days.map((d, i) => {
+        const k = dateKey(d);
+        return `<button type="button" class="wk-day ${k === selDate ? 'sel' : ''} ${isTodayKey(k) ? 'today' : ''}" onclick="selectDate('${k}')" ${w !== 1 ? 'tabindex="-1"' : ''}
+            aria-label="${esc(d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }))}, ${loads[w][i]} prayers" ${k === selDate ? 'aria-current="date"' : ''}>
+            <span class="dow">${esc(d.toLocaleDateString(undefined, { weekday: 'short' }))}</span>
+            <span class="num">${d.getDate()}</span>
+            <span class="bar" style="width:${Math.round(6 + 20 * Math.min(1, loads[w][i] / max))}px"></span>
+        </button>`;
+    }).join('') + `</div>`;
     document.getElementById('weekStrip').innerHTML =
-        `<button type="button" class="week-nav" onclick="shiftWeek(-1)" aria-label="Previous week">${svg('left')}</button>` +
-        `<div class="wk-viewport"><div class="wk-days" id="wkDays">` + days.map((d, i) => {
-            const k = dateKey(d);
-            return `<button type="button" class="wk-day ${k === selDate ? 'sel' : ''} ${isTodayKey(k) ? 'today' : ''}" onclick="selectDate('${k}')"
-                aria-label="${esc(d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }))}, ${loads[i]} prayers" ${k === selDate ? 'aria-current="date"' : ''}>
-                <span class="dow">${esc(d.toLocaleDateString(undefined, { weekday: 'short' }))}</span>
-                <span class="num">${d.getDate()}</span>
-                <span class="bar" style="width:${Math.round(6 + 20 * loads[i] / max)}px"></span>
-            </button>`;
-        }).join('') + `</div></div>` +
-        `<button type="button" class="week-nav" onclick="shiftWeek(1)" aria-label="Next week">${svg('right')}</button>`;
+        `<button type="button" class="week-nav" onclick="slideWeek(-1)" aria-label="Previous week">${svg('left')}</button>` +
+        `<div class="wk-viewport"><div class="wk-days" id="wkDays">${weeks.map(week).join('')}</div></div>` +
+        `<button type="button" class="week-nav" onclick="slideWeek(1)" aria-label="Next week">${svg('right')}</button>`;
     swipeWeek(document.getElementById('wkDays'));
 }
 
-// Swipe the days with a finger: the week follows it, and a long enough swipe moves a week (same weekday).
-let weekSlideIn = 0;   // after a swipe, the new week slides in from this side (-1 left, 1 right)
+// Slide the strip a week (the arrows use this too), then redraw around the new week.
+function slideWeek(dir) {
+    const row = document.getElementById('wkDays');
+    if (!row) return shiftWeek(dir);
+    row.style.transition = 'transform 0.2s ease-out';
+    row.style.transform = `translateX(${-100 / 3 * (1 + dir)}%)`;
+    setTimeout(() => shiftWeek(dir), 190);
+}
+
 function swipeWeek(row) {
-    if (weekSlideIn) {
-        const from = weekSlideIn;
-        weekSlideIn = 0;
-        row.style.transition = 'none';
-        row.style.transform = `translateX(${from * 100}%)`;
-        requestAnimationFrame(() => requestAnimationFrame(() => { row.style.transition = 'transform 0.22s ease-out'; row.style.transform = ''; }));
-    }
     let x0 = null, y0 = 0, dx = 0, horiz = null, id = null;
+    const at = px => `translateX(calc(${-100 / 3}% + ${px}px))`;
     const end = () => {
         if (x0 === null) return;
         x0 = null;
         if (!horiz) return;
-        const w = row.offsetWidth || 1, dir = dx < 0 ? 1 : -1;
-        row.style.transition = 'transform 0.18s ease-out';
-        if (Math.abs(dx) > Math.min(60, w * 0.18)) {
-            row.style.transform = `translateX(${-dir * 100}%)`;
-            setTimeout(() => { weekSlideIn = dir; shiftWeek(dir); }, 170);
-        } else row.style.transform = '';
+        const w = row.parentElement.offsetWidth || 1;
+        if (Math.abs(dx) > Math.min(60, w * 0.18)) slideWeek(dx < 0 ? 1 : -1);
+        else { row.style.transition = 'transform 0.18s ease-out'; row.style.transform = ''; }
         // A swipe isn't a tap: swallow the click that follows it.
         const swallow = e => { e.stopPropagation(); e.preventDefault(); };
         row.addEventListener('click', swallow, { capture: true, once: true });
@@ -265,10 +265,10 @@ function swipeWeek(row) {
             if (!horiz) { x0 = null; return; }
             try { row.setPointerCapture(id); } catch (err) {}
         }
-        if (horiz) { row.style.transition = 'none'; row.style.transform = `translateX(${dx}px)`; }
+        if (horiz) { row.style.transition = 'none'; row.style.transform = at(dx); }
     });
     row.addEventListener('pointerup', end);
-    row.addEventListener('pointercancel', () => { if (horiz) { dx = 0; } end(); });
+    row.addEventListener('pointercancel', end);
 }
 
 function openSettings() { document.getElementById('settingsOverlay').style.display = 'flex'; }

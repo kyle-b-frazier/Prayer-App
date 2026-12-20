@@ -41,7 +41,8 @@ svg { flex: none; }
 
 .week-strip { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; gap: 4px; margin-top: 14px; }
 .wk-viewport { overflow: hidden; margin: -2px; padding: 2px; }
-.wk-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; touch-action: pan-y; user-select: none; -webkit-user-select: none; will-change: transform; }
+.wk-days { display: flex; width: 300%; transform: translateX(-33.3333%); touch-action: pan-y; user-select: none; -webkit-user-select: none; will-change: transform; }
+.wk-week { flex: 0 0 33.3333%; box-sizing: border-box; padding: 0 2px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .week-strip:empty { display: none; }
 .week-nav { border: none; background: none; color: var(--soft-green); cursor: pointer; padding: 0; display: grid; place-items: center; }
 .wk-day { height: 60px; border-radius: 12px; border: 1px solid var(--line); background: var(--card-bg); color: var(--text-color); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; padding: 0; min-width: 0; }
