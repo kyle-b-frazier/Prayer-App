@@ -483,8 +483,8 @@ function findPoint(db, dk, pi, si) {
 function editPoint(dk, pi, si) {
     const found = findPoint(getDB(), dk, pi, si);
     if (!found) return;
-    const { s } = found;
-    showModal(`“${s.text}”\nComes up: ${s.sched ? describePoint(s.sched) : 'whenever its prayer comes up'}`, [
+    const { s, p } = found;
+    showModal(`“${s.text}”\nfor ${p.text}\nComes up: ${s.sched ? describePoint(s.sched) : `whenever ${p.text} comes up`}`, [
         { text: 'Change when', bg: 'var(--gold)', color: 'white', action: () => changePointWhen(dk, pi, si) },
         { text: 'Change wording', action: () => showModal('Change the wording', [
             { text: 'Save', bg: 'var(--gold)', color: 'white', action: val => {
@@ -503,20 +503,23 @@ function editPoint(dk, pi, si) {
 }
 
 function changePointWhen(dk, pi, si, prefill) {
+    const cur = findPoint(getDB(), dk, pi, si);
+    if (!cur) return;
+    const parent = cur.p.text, usual = `Whenever ${parent} comes up`;
     const apply = sched => {
         const db = getDB(), snap = snapshotNow(), f = findPoint(db, dk, pi, si);
         if (!f) return;
         f.copies.forEach(x => { if (sched) x.sched = JSON.parse(JSON.stringify(sched)); else delete x.sched; });
-        commitWithUndo(db, snap, sched ? `Now ${describePoint(sched).replace(/^\w/, c => c.toLowerCase())}` : 'Now whenever its prayer comes up');
+        commitWithUndo(db, snap, sched ? `Now ${describePoint(sched).replace(/^\w/, c => c.toLowerCase())}` : `Now whenever ${parent} comes up`);
         renderCurrent();
     };
-    showModal('When should it come up?', [
+    showModal(`When should “${cur.s.text}” come up for ${parent}?`, [
         { text: 'Save', bg: 'var(--gold)', color: 'white', action: val => {
             const w = parseWhen(val || '');
             if (w.unknown) { showToast(`I didn't understand “${val}”. Try “next Tuesday” or “every other Sunday”.`); return changePointWhen(dk, pi, si, val); }
             apply(w.sched);
         } },
-        { text: 'Whenever its prayer comes up', action: () => apply(null) },
+        { text: usual, action: () => apply(null) },
         { text: 'Cancel', isCancel: true, action: () => {} }
     ], true, prefill || '');
     // Placeholder and a live reading of what was typed.
@@ -530,7 +533,7 @@ function changePointWhen(dk, pi, si, prefill) {
         const v = field.value.trim();
         if (!v) { preview.textContent = ''; return; }
         const w = parseWhen(v);
-        preview.textContent = w.unknown ? 'Not sure what that means yet…' : w.sched ? '→ ' + w.label.replace(/^on /, 'On ').replace(/^\w/, c => c.toUpperCase()) : '→ Whenever its prayer comes up';
+        preview.textContent = w.unknown ? 'Not sure what that means yet…' : w.sched ? '→ ' + w.label.replace(/^on /, 'On ').replace(/^\w/, c => c.toUpperCase()) : '→ ' + usual;
         preview.classList.toggle('unsure', !!w.unknown);
     };
     field.addEventListener('input', show);

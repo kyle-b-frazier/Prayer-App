@@ -530,7 +530,7 @@ function saveNewPrayer() {
     showToast(msg);
 }
 
-// The schedule stored on a point; null means "whenever its prayer comes up".
+// The schedule stored on a point; null means "whenever the person or prayer it belongs to comes up".
 function pointRule() {
     if (F.kind === 'daily') return { type: 'daily' };
     if (F.kind === 'days') return { type: 'days', wds: F.days.slice().sort() };
