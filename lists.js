@@ -324,13 +324,6 @@ function openListNameMenu(listId, nameId) {
     if (!n) return;
     const later = fn => () => setTimeout(fn, 250);
     const opts = [
-        { text: "Mark as Answered", bg: 'var(--gold)', color: 'white', action: () => {
-            const snap = snapshotNow();
-            db.answered.push({ id: Date.now(), text: n.text, subs: [], answeredAt: dateKey(new Date()), from: 'list:' + l.id });
-            l.names = l.names.filter(x => x.id !== nameId);
-            commitWithUndo(db, snap, 'Marked as answered. Thank God!');
-            renderCurrent();
-        }},
         { text: "Rename", action: later(() => showModal("Rename:", [
             { text: "Save", bg: 'var(--gold)', color: 'white', action: (val) => {
                 if (!val) return;
@@ -346,6 +339,13 @@ function openListNameMenu(listId, nameId) {
     opts.push({ text: n.boost ? `Extra prayer days: ${describeExtra(n.boost).replace(/^on /, '')}` : 'Add extra prayer days…', action: later(() => editBoost(listId, nameId)) });
     opts.push({ text: n.section ? `Move to another sub-list` : `Move to a sub-list`, action: later(() => moveNameToSection(listId, nameId)) });
     if (!(currentView === 'lists' && openListId === listId)) opts.push({ text: `Open ${l.name}`, action: () => showLists(listId) });
+    opts.push({ text: "Mark as Answered", bg: 'var(--gold)', color: 'white', action: () => {
+        const snap = snapshotNow();
+        db.answered.push({ id: Date.now(), text: n.text, subs: [], answeredAt: dateKey(new Date()), from: 'list:' + l.id });
+        l.names = l.names.filter(x => x.id !== nameId);
+        commitWithUndo(db, snap, 'Marked as answered. Thank God!');
+        renderCurrent();
+    }});
     opts.push({ text: "Remove from list", bg: 'var(--terracotta)', color: 'white', action: () => {
         const snap = snapshotNow();
         l.names = l.names.filter(x => x.id !== nameId);

@@ -1104,10 +1104,10 @@ function openPrayerMenu(dayKey, id, groupId) {
     const later = fn => () => setTimeout(fn, 250);
     const opts = [
         { text: "Edit", action: later(() => editPrayerRequest(dayKey, id, groupId)) },
-        { text: "Add a point", action: later(() => addSub(dayKey, id)) },
-        { text: "Mark as Answered", bg: 'var(--gold)', color: 'white', action: () => markAnswered(dayKey, id, groupId) }
+        { text: "Add a point", action: later(() => addSub(dayKey, id)) }
     ];
     if (dayKey !== 'monthly') opts.push({ text: "Move to Another Group", action: () => setTimeout(() => movePrayer(dayKey, id, groupId), 250) });
+    opts.push({ text: "Mark as Answered", bg: 'var(--gold)', color: 'white', action: () => markAnswered(dayKey, id, groupId) });
     opts.push({ text: "Delete", bg: 'var(--terracotta)', color: 'white', action: () => setTimeout(() => deletePrayerRequest(dayKey, id, groupId), 250) });
     opts.push({ text: "Cancel", isCancel: true, action: () => {} });
     showModal("Prayer options", opts);
