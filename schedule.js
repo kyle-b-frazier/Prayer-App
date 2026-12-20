@@ -108,6 +108,11 @@
         const md = k => parseDateKey(k).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
         if (r.type === 'range') return r.start <= dateKey(new Date()) ? `every day until ${md(r.end)}` : `every day ${md(r.start)} – ${md(r.end)}`;
         if (r.type === 'date') return 'on ' + md(r.date);
+        if (r.type === 'dates') {
+            const ks = r.dates.filter(k => k >= dateKey(new Date())), all = ks.length ? ks : r.dates;
+            if (all.length <= 4) return 'on ' + all.map((k, i) => i && k.slice(0, 7) === all[i - 1].slice(0, 7) ? String(+k.slice(8)) : md(k)).join(', ').replace(/, ([^,]+)$/, ' & $1');
+            return `on ${all.length} days, ${md(all[0])} – ${md(all[all.length - 1])}`;
+        }
         return describePoint(r).replace(/^(Every|The|Until)\b/, w => w.toLowerCase());
     }
 

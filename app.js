@@ -585,43 +585,71 @@ function changePointWhen(dk, pi, si, prefill) {
     setTimeout(() => field.focus(), 50);
 }
 
-// Extra prayer for one person for a while, on top of their usual turn: "every day until Easter".
+// Extra prayer for one person: tap the days on a calendar. They come up on those days as well as their usual turn.
 function editBoost(listId, nameId) {
     const db0 = getDB();
     const l0 = db0.lists.find(x => x.id === listId), n0 = l0 && l0.names.find(x => x.id === nameId);
     if (!n0) return;
-    const apply = sched => {
+    const todayK = dateKey(new Date());
+    // Start from the days already chosen (an older "every day until…" season is turned into its days).
+    const picked = new Set();
+    if (n0.boost) {
+        if (n0.boost.type === 'dates') n0.boost.dates.forEach(k => { if (k >= todayK) picked.add(k); });
+        else for (let i = 0; i < 400; i++) {
+            const d = new Date(); d.setDate(d.getDate() + i);
+            if (pointApplies({ sched: n0.boost }, d)) picked.add(dateKey(d));
+        }
+    }
+    const firstPicked = [...picked].sort()[0];
+    let month = firstPicked ? parseDateKey(firstPicked) : new Date();
+    month = new Date(month.getFullYear(), month.getMonth(), 1);
+
+    const apply = keys => {
         const db = getDB(), snap = snapshotNow();
         const n = (db.lists.find(x => x.id === listId) || { names: [] }).names.find(x => x.id === nameId);
         if (!n) return;
-        if (sched) n.boost = JSON.parse(JSON.stringify(sched)); else delete n.boost;
-        commitWithUndo(db, snap, sched ? `${n.text}: extra prayer, ${describeExtra(sched)}` : `${n.text}: back to ${rhythmLabels[nameCadence(l0, n)].toLowerCase()} only`);
+        if (keys.length) n.boost = { type: 'dates', dates: keys.slice().sort() }; else delete n.boost;
+        commitWithUndo(db, snap, keys.length ? `${n.text}: extra prayer ${describeExtra(n.boost)}` : `${n.text}: no extra days`);
         renderCurrent();
     };
-    const usual = rhythmLabels[nameCadence(l0, n0)].toLowerCase();
-    showModal(`Pray more often for ${n0.text}\nOn top of their usual ${usual} turn.${n0.boost ? '\nNow: ' + describeExtra(n0.boost) : ''}`, [
-        { text: 'Save', bg: 'var(--gold)', color: 'white', action: val => {
-            const w = parseWhen(val || '');
-            if (w.unknown || !w.sched) { showToast(w.unknown ? `I didn't understand “${val}”. Try “every day until Easter”.` : 'Say when, like “every day for a month”.'); return editBoost(listId, nameId); }
-            apply(w.sched);
-        } },
-        ...(n0.boost ? [{ text: 'Stop the extra prayer', action: () => apply(null) }] : []),
+    showModal(`Extra prayer for ${n0.text}`, [
+        { text: 'Save', bg: 'var(--gold)', color: 'white', action: () => apply([...picked]) },
+        ...(n0.boost ? [{ text: 'Remove all extra days', action: () => apply([]) }] : []),
         { text: 'Cancel', isCancel: true, action: () => {} }
-    ], true, '');
-    const field = document.getElementById('modalField');
-    field.placeholder = 'every day until Easter, Mon & Thu for a month…';
-    field.setAttribute('autocapitalize', 'off');
-    const preview = document.createElement('div');
-    preview.className = 'when-preview';
-    field.after(preview);
-    const show = () => {
-        const v = field.value.trim();
-        const w = v ? parseWhen(v) : null;
-        preview.textContent = !w ? '' : w.unknown || !w.sched ? 'Not sure what that means yet…' : '→ ' + w.label.replace(/^on /, 'On ').replace(/^\w/, c => c.toUpperCase());
-        preview.classList.toggle('unsure', !!(w && (w.unknown || !w.sched)));
+    ]);
+    const box = document.getElementById('modalInputContainer');
+    const saveBtn = document.querySelector('#modalButtons button');
+    const draw = () => {
+        const y = month.getFullYear(), m = month.getMonth(), dim = new Date(y, m + 1, 0).getDate();
+        const lead = wdIndex(new Date(y, m, 1));
+        const db = getDB(), l = db.lists.find(x => x.id === listId);
+        const usual = new Set();
+        for (let d = 1; d <= dim; d++) { const day = new Date(y, m, d); if (listItemsOn(db, day).some(x => x.name.id === nameId)) usual.add(dateKey(day)); }
+        let cells = '<span></span>'.repeat(lead);
+        for (let d = 1; d <= dim; d++) {
+            const k = dateKey(new Date(y, m, d)), past = k < todayK;
+            cells += `<button type="button" class="xcal-day ${picked.has(k) ? 'on' : ''} ${usual.has(k) ? 'usual' : ''} ${k === todayK ? 'today' : ''}" data-k="${k}" ${past ? 'disabled' : ''}
+                aria-pressed="${picked.has(k)}" aria-label="${esc(new Date(y, m, d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }))}${usual.has(k) ? ', their usual day' : ''}">${d}</button>`;
+        }
+        const n = picked.size, keys = [...picked].sort();
+        const canBack = new Date(y, m, 1) > new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+        box.innerHTML = `
+            <p class="xcal-hint">On top of their usual ${esc(rhythmLabels[nameCadence(l, l.names.find(x => x.id === nameId))].toLowerCase())} turn. Tap the days to add them.</p>
+            <div class="xcal">
+                <div class="xcal-head">
+                    <button type="button" class="xcal-nav" data-nav="-1" aria-label="Previous month" ${canBack ? '' : 'disabled'}>${svg('left')}</button>
+                    <b>${esc(month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</b>
+                    <button type="button" class="xcal-nav" data-nav="1" aria-label="Next month">${svg('right')}</button>
+                </div>
+                <div class="xcal-grid">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<span class="xcal-dow">${x}</span>`).join('')}${cells}</div>
+                <div class="xcal-key"><span class="xcal-dot"></span> their usual day</div>
+            </div>
+            <p class="xcal-count">${n ? `${n} extra ${n === 1 ? 'day' : 'days'}: ${esc(describeExtra({ type: 'dates', dates: keys }).replace(/^on (\d+ days, )?/, ''))}` : 'No extra days yet'}</p>`;
+        if (saveBtn) saveBtn.disabled = !n && !n0.boost;
+        box.querySelectorAll('.xcal-day').forEach(b => b.onclick = () => { picked.has(b.dataset.k) ? picked.delete(b.dataset.k) : picked.add(b.dataset.k); draw(); });
+        box.querySelectorAll('.xcal-nav').forEach(b => b.onclick = () => { month = new Date(y, m + Number(b.dataset.nav), 1); draw(); });
     };
-    field.addEventListener('input', show);
-    setTimeout(() => field.focus(), 50);
+    draw();
 }
 
 window.onDataReady = signedIn => {
@@ -873,11 +901,11 @@ function renderPrayers() {
             menu: `openListNameMenu(${list.id}, ${name.id})` })) },
         { label: 'This month', key: 'monthly', items: monthlyToday.filter(m => m.rule.type !== 'range' && !oneOff(m)).map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
         { label: 'This season', key: 'monthly', items: monthlyToday.filter(m => m.rule.type === 'range').map(m => ({ p: m, key: 'monthly', meta: describeRule(m) })) },
-        { label: 'Praying more this season', key: 'points', items: surfacedPoints(db, vDate).filter(x => x.boost && !x.subs.length).map(x => x.list
-            ? { p: x.p, key: 'list', only: [], meta: `${nameLabel(x.list, x.p)} · Extra: ${describeExtra(x.boost)}`, menu: `openListNameMenu(${x.list.id}, ${x.p.id})` }
-            : { p: x.p, key: x.key, only: [], meta: 'Extra: ' + describeExtra(x.boost) }) },
+        { label: 'Extra prayer', key: 'points', items: surfacedPoints(db, vDate).filter(x => x.boost && !x.subs.length).map(x => x.list
+            ? { p: x.p, key: 'list', only: [], meta: `${nameLabel(x.list, x.p)} · Extra: ${describeExtra(x.boost).replace(/^on /, '')}`, menu: `openListNameMenu(${x.list.id}, ${x.p.id})` }
+            : { p: x.p, key: x.key, only: [], meta: 'Extra: ' + describeExtra(x.boost).replace(/^on /, '') }) },
         { label: 'Prayer points', key: 'points', items: surfacedPoints(db, vDate).filter(x => x.subs.length).map(x => x.list
-            ? { p: x.p, key: 'list', only: x.subs, meta: nameLabel(x.list, x.p) + (x.boost ? ` · Extra: ${describeExtra(x.boost)}` : ''), menu: `openListNameMenu(${x.list.id}, ${x.p.id})` }
+            ? { p: x.p, key: 'list', only: x.subs, meta: nameLabel(x.list, x.p) + (x.boost ? ` · Extra: ${describeExtra(x.boost).replace(/^on /, '')}` : ''), menu: `openListNameMenu(${x.list.id}, ${x.p.id})` }
             : { p: x.p, key: x.key, only: x.subs }) },
         { label: `${currentDay}s`, key: currentDay, drag: true, items: own(currentDay, db[currentDay].filter(p => !p.isSpecial)) },
         { label: 'Several days a week', key: currentDay, drag: true, items: db[currentDay].filter(p => p.isSpecial).map(p => ({ p, key: currentDay, meta: specialDays(p.groupId) })) }

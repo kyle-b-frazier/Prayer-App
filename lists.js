@@ -53,7 +53,7 @@ function nameWhen(list, name) {
     const cad = nameCadence(list, name);
     const when = cad === 'week' ? (name.wd === undefined ? '' : weekDays[name.wd] + 's') : nextDateText(list, name);
     const showRhythm = list.cadence === 'each' || cadenceSource(list, name) !== 'list';
-    const extra = name.boost ? 'Extra: ' + describeExtra(name.boost) : '';
+    const extra = name.boost ? 'Extra: ' + describeExtra(name.boost).replace(/^on /, '') : '';
     return [showRhythm ? rhythmLabels[cad] : '', when, extra].filter(Boolean).join(' · ');
 }
 
@@ -343,7 +343,7 @@ function openListNameMenu(listId, nameId) {
     ];
     opts.push({ text: "Add a point", action: later(() => addListPoint(listId, nameId)) });
     opts.push({ text: `How often: ${rhythmLabels[nameCadence(l, n)]}${l.cadence !== 'each' && cadenceSource(l, n) !== 'own' ? ' (as ' + (cadenceSource(l, n) === 'section' ? n.section : l.name) + ')' : ''}`, action: later(() => chooseRhythm(listId, nameId)) });
-    opts.push({ text: n.boost ? `Extra prayer: ${describeExtra(n.boost)}` : 'Pray more often for a while…', action: later(() => editBoost(listId, nameId)) });
+    opts.push({ text: n.boost ? `Extra prayer days: ${describeExtra(n.boost).replace(/^on /, '')}` : 'Add extra prayer days…', action: later(() => editBoost(listId, nameId)) });
     opts.push({ text: n.section ? `Move to another sub-list` : `Move to a sub-list`, action: later(() => moveNameToSection(listId, nameId)) });
     if (!(currentView === 'lists' && openListId === listId)) opts.push({ text: `Open ${l.name}`, action: () => showLists(listId) });
     opts.push({ text: "Remove from list", bg: 'var(--terracotta)', color: 'white', action: () => {

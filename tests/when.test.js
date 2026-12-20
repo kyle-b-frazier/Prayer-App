@@ -47,6 +47,7 @@ test('repeating', () => {
     assert.deepStrictEqual(sched('the 2nd and 4th Tuesdays').occ, [2, 4]);
     assert.deepStrictEqual(sched('every March 3rd'), { type: 'date', date: '2027-03-03', yearly: true });
     assert.deepStrictEqual(sched('every day'), { type: 'daily' });
+    assert.deepStrictEqual(sched('Monday and Tuesday for the next two weeks'), { type: 'days', wds: [0, 1], end: '2027-01-01' });
 });
 
 test('several separate days', () => {

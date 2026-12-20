@@ -535,7 +535,9 @@
         }
         // A repeating schedule that stops: "every Wednesday for a month", "Tuesdays until Christmas", "daily through Friday".
         if ((m = v.match(/^(.+?) (for|over|until|through|during|for the next|ending|ending on|till) (.+)$/)) && !re(`^(?:every |on )?${WD}s? (?:to|through) ${WD}s?$`).test(v)) {
-            const r = recurring(m[1]);
+            // "Monday and Tuesday for the next two weeks": named days plus a length means every week until then.
+            const dayList = !recurring(m[1]) && re(`^(?:on |the |next |this )*(?:${WD}s?(?: and | & | or |,? ))*${WD}s?$`).test(m[1]) && /^(for|over|during|for the next|until|through|till)$/.test(m[2]) && !re(`^(?:next |this )?${WD}$`).test(m[3]) ? days(weekdaysIn(m[1])) : null;
+            const r = recurring(m[1]) || dayList;
             if (r) {
                 const end = spanEnd(m[3]) || endPoint(m[2], m[3]) || (/^(the )?month$/.test(m[3]) ? endOfMonth(t0) : null);
                 const out = withEnd(r, end);
