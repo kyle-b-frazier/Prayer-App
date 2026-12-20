@@ -4,14 +4,14 @@
 // Desktop: a dialog with the choices on the left and the chosen option's settings on the right.
 
 const ADD_KINDS = [
+    ['date', 'Once', 'One day'],
     ['daily', 'Every day', 'Always'],
     ['days', 'Weekly', 'Pick weekdays'],
     ['few', 'Few × a month', 'Spread out'],
     ['monthly', 'Monthly', 'Once a month'],
-    ['range', 'For a season', 'Date to date'],
-    ['date', 'One date', 'Surgery, birthday']
+    ['range', 'For a season', 'Date to date']
 ];
-const KIND_TITLES = { few: 'A few times a month', monthly: 'Once a month', range: 'For a season', date: 'On one date', days: 'Certain days each week', daily: 'Every day' };
+const KIND_TITLES = { few: 'A few times a month', monthly: 'Once a month', range: 'For a season', date: 'Once', days: 'Certain days each week', daily: 'Every day' };
 // Choices when adding a point to an existing prayer.
 function pointKinds(name, usual) {
     const short = name.length <= 18 ? name : 'this prayer';
@@ -44,12 +44,12 @@ let F = null;   // form state while the sheet is open
 function addDefaults() {
     const now = new Date();
     return {
-        kind: 'monthly', kinds: ADD_KINDS, allowed: null, point: null, allDays: true,
+        kind: 'date', kinds: ADD_KINDS, allowed: null, point: null, allDays: true,
         mode: 'new', editId: null, move: null, title: 'New Prayer', saveLabel: 'Add Prayer',
         days: [weekDays.indexOf(currentDay)], autoCount: 1, daysNote: '',
-        mMode: 'spread', occ: [], mDays: [], mNote: '', mRepeat: true, spreadN: 3,
+        mMode: 'spread', occ: [], mDays: [], mNote: '', mRepeat: false, spreadN: 3,
         start: null, end: null, untilEnd: null, calMonth: new Date(now.getFullYear(), now.getMonth(), 1),
-        date: '', yearly: false,
+        date: typeof selDate === 'string' && selDate >= dateKey(now) ? selDate : dateKey(now), yearly: false,
         list: '', listSec: '', listRhythm: 'month', newListName: '', newListCad: 'month',
         whenText: '', whenW: null
     };
@@ -329,7 +329,13 @@ function addBody(kind) {
             <div class="ap-cal">${cells}</div>
             <p class="ap-hint">${!F.start ? 'Tap the first day, then the last day.' : !F.end ? 'Now tap the last day.' : 'Tap a new day to start over.'} It disappears on its own when the time is up.</p>`;
     }
+    const tdy = dateKey(new Date()), tmw = dateKey(new Date(Date.now() + 864e5));
     return `
+        <div class="ap-chips c3 ap-once">
+            <button type="button" class="ap-chip ${F.date === tdy ? 'on' : ''}" onclick="F.date='${tdy}';renderAdd()">Today</button>
+            <button type="button" class="ap-chip ${F.date === tmw ? 'on' : ''}" onclick="F.date='${tmw}';renderAdd()">Tomorrow</button>
+            <button type="button" class="ap-chip ${F.date && F.date !== tdy && F.date !== tmw ? 'on' : ''}" onclick="document.getElementById('apDate').showPicker ? document.getElementById('apDate').showPicker() : document.getElementById('apDate').focus()">Pick a date</button>
+        </div>
         <input type="date" id="apDate" class="ap-date" value="${F.date}" onchange="F.date=this.value;renderAdd()">
         <label class="ap-toggle"><input type="checkbox" id="apYearly" ${F.yearly ? 'checked' : ''} onchange="F.yearly=this.checked;renderAdd()"> Repeat every year (birthdays, anniversaries)</label>`;
 }

@@ -44,10 +44,6 @@
         <section id="viewSection">
             <input type="search" id="searchBox" placeholder="Search all prayers" aria-label="Search all prayers" oninput="onSearch(this.value)">
             <div id="progressLine"></div>
-            <form id="quickAdd" class="quick-add" onsubmit="quickAdd(event)" autocomplete="off">
-                <input type="text" id="quickInput" enterkeyhint="done" placeholder="Add something for today…" aria-label="Add a prayer for today only">
-                <button type="submit" aria-label="Add for today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-            </form>
             <div id="prayerList"></div>
         </section>
         <section id="calendarSection" style="display:none;"></section>

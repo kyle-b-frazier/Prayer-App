@@ -718,21 +718,6 @@ window.onDataReady = signedIn => {
 };
 if (window.dataReady !== undefined) setTimeout(() => window.onDataReady(window.dataReady), 0);   // data arrived before this script
 
-// The box at the top of Today: a prayer for the day being looked at only. It is a one-date prayer,
-// so it leaves Today by itself afterwards and stays on that date in the Month view.
-function quickAdd(e) {
-    e.preventDefault();
-    const input = document.getElementById('quickInput');
-    const text = input.value.trim();
-    if (!text) return;
-    const db = getDB();
-    db.monthly.push({ id: Date.now(), text, subs: [], rule: { type: 'date', date: selDate, yearly: false }, month: selDate.slice(0, 7), assigned: {} });
-    saveDB(db);
-    input.value = '';
-    renderPrayers();
-    showToast(selDate === dateKey(new Date()) ? 'Added for today' : `Added for ${shortDate(selDate)}`);
-}
-
 function removeMoveSource(db, src) {
     if (src.groupId) weekDays.forEach(d => db[d] = db[d].filter(p => p.groupId !== src.groupId));
     else db[src.dayKey] = db[src.dayKey].filter(p => p.id !== src.id);
@@ -937,10 +922,6 @@ function renderPrayers() {
     // One-date prayers (not yearly ones like birthdays) sit at the top: things just for this day.
     const oneOff = m => m.rule.type === 'date' && !m.rule.yearly;
     const isToday = vKey === dateKey(new Date());
-    const quick = document.getElementById('quickInput');
-    quick.placeholder = isToday ? 'Add something for today…'
-        : `Add something for ${vDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}…`;
-    quick.setAttribute('aria-label', isToday ? 'Add a prayer for today only' : `Add a prayer for ${vDate.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} only`);
     const categories = [
         { label: isToday ? 'Just for today' : `Just for ${vDate.toLocaleDateString(undefined, { weekday: 'long' })}`, key: 'monthly',
           items: monthlyToday.filter(oneOff).map(m => ({ p: m, key: 'monthly' })) },

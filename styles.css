@@ -409,3 +409,4 @@ body.sheet-open { overflow: hidden; }
 .xb-label { display: block; font-size: 0.78rem; color: var(--muted); margin: 0 0 5px 2px; }
 .xcal-day.rep.on { background: color-mix(in srgb, var(--primary) 70%, transparent); }
 .xcal-day.skipped { text-decoration: line-through; color: var(--muted); border-color: var(--line); border-style: dashed; }
+.ap-once { margin-bottom: 8px; }
