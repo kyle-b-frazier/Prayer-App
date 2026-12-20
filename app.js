@@ -1,7 +1,7 @@
 function snapshotNow() { return JSON.parse(JSON.stringify(getDB())); }
 
 let toastTimer = null;
-function showToast(msg, undoSnap) {
+function showToast(msg, undoSnap, ms) {
     const t = document.getElementById('toast');
     t.innerHTML = `<span>${esc(msg)}</span>${undoSnap ? '<button id="undoBtn">Undo</button>' : ''}`;
     t.style.display = 'flex';
@@ -12,7 +12,7 @@ function showToast(msg, undoSnap) {
         refreshAll();
     };
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { t.style.display = 'none'; }, 6000);
+    toastTimer = setTimeout(() => { t.style.display = 'none'; }, ms || 6000);
 }
 
 function commitWithUndo(db, snap, msg) {
@@ -376,7 +376,8 @@ function addOwnPrayer(db, text, w) {
 
 function applyPendingPoint(p) {
     const db = getDB();
-    const finish = msg => { selDate = dateKey(new Date()); currentDay = weekDays[wdIndex(new Date())]; showTab('today'); showToast(msg); };
+    const snap = snapshotNow();   // for Undo on the "Added…" message
+    const finish = msg => { selDate = dateKey(new Date()); currentDay = weekDays[wdIndex(new Date())]; showTab('today'); showToast(msg, snap, 10000); };
     let raw = p.when !== undefined ? p.when : String(p.days || '');
     // No "when", but the prayer ends with one ("…that she finds a job next Tuesday"): use that.
     if (!raw.trim()) {
@@ -415,11 +416,126 @@ function applyPendingPoint(p) {
     const lead = a && (b ? a.score - b.score : 1);
     if (a && ((a.score >= 0.75 && lead >= 0.12) || (a.score >= 0.6 && lead >= 0.2))) return put(a);
     const close = hits.filter(h => h.score >= 0.35).slice(0, 4);
-    showModal(close.length ? `I couldn't find “${p.who}” exactly. Did you mean one of these? (for “${p.text}”)` : `I couldn't find “${p.who}”. Add “${p.text}” as its own prayer?`, [
+    const who = titleName(p.who);
+    showModal(close.length ? `I couldn't find “${p.who}” exactly. Did you mean one of these? (for “${p.text}”)` : `I couldn't find “${p.who}” in your prayers. (for “${p.text}”)`, [
         ...close.map(h => ({ text: `${h.text} · ${h.where}`, action: () => put(h) })),
-        { text: close.length ? 'None of these: add it as its own prayer' : 'Add it', bg: close.length ? undefined : 'var(--gold)', color: close.length ? undefined : 'white', action: asOwn },
+        { text: `+ Add ${who} as a new person`, bg: 'var(--gold)', color: 'white', action: () => addPersonFlow(who, t => put(t)) },
+        { text: 'Add it as its own prayer', action: asOwn },
         { text: 'Cancel', isCancel: true, action: () => {} }
     ]);
+}
+
+// "heidi dan" → "Heidi Dan" (leaves "McDonald" and "DeSantis" alone).
+function titleName(t) { return String(t || '').trim().replace(/\s+/g, ' ').replace(/(^|[\s-])([a-z])/g, (m, a, c) => a + c.toUpperCase()); }
+
+// Put a new person in a list (and sub-list), then hand them to done(target). Used when Siri names someone new.
+function addPersonFlow(who, done) {
+    const db = getDB();
+    const create = (l, section) => {
+        const t = new Date();
+        const n = { id: Date.now() + 1, text: who, added: dateKey(t) };
+        if (section) n.section = section;
+        if (l.cadence === 'each') n.cadence = 'month';
+        l.names.push(n);
+        assignWeekly(db, l, false);
+        if (listHasMonthly(l) && (l.assigned || {})[monthKey(t)]) assignList(db, l, t.getFullYear(), t.getMonth(), t.getDate(), true);
+        done({ text: n.text, key: 'list', p: n, list: l });
+    };
+    const pickSection = l => {
+        const secs = listSections(l);
+        if (!secs.length) return create(l);
+        showModal(`Which part of ${l.name}?`, [
+            ...secs.map(sec => ({ text: sec, action: () => create(l, sec) })),
+            { text: `Just ${l.name}`, action: () => create(l) },
+            { text: 'Cancel', isCancel: true, action: () => {} }
+        ]);
+    };
+    const newList = () => showModal(`Name the new list for ${who}`, [
+        { text: 'Create list', bg: 'var(--gold)', color: 'white', action: name => {
+            if (!name) return newList();
+            const same = db.lists.find(l => l.name.toLowerCase() === name.toLowerCase());
+            if (same) return pickSection(same);
+            const l = { id: Date.now(), name, cadence: 'each', order: 'balanced', skip: [], start: dateKey(new Date()), assigned: {}, sections: [], names: [] };
+            db.lists.push(l);
+            create(l);
+        } },
+        { text: 'Cancel', isCancel: true, action: () => {} }
+    ], true, '');
+    showModal(`Which list should ${who} go in?`, [
+        ...db.lists.map(l => ({ text: l.name, action: () => pickSection(l) })),
+        { text: '+ New list…', action: newList },
+        { text: 'Cancel', isCancel: true, action: () => {} }
+    ]);
+}
+
+// Tap a point: change when it comes up (in plain words), change its wording, or delete it.
+function findPoint(db, dk, pi, si) {
+    const p = dk === 'list' ? db.lists.flatMap(l => l.names).find(x => x.id === pi) : (db[dk] || []).find(x => x.id === pi);
+    const s = p && (p.subs || []).find(x => x.id === si);
+    if (!s) return null;
+    // A prayer on several weekdays keeps a copy of the point on each day; change them together.
+    const copies = p.isSpecial && p.groupId
+        ? weekDays.map(d => db[d].find(x => x.groupId === p.groupId)).filter(Boolean).flatMap(x => (x.subs || []).filter(y => y.text === s.text))
+        : [s];
+    return { p, s, copies };
+}
+
+function editPoint(dk, pi, si) {
+    const found = findPoint(getDB(), dk, pi, si);
+    if (!found) return;
+    const { s } = found;
+    showModal(`“${s.text}”\nComes up: ${s.sched ? describePoint(s.sched) : 'whenever its prayer comes up'}`, [
+        { text: 'Change when', bg: 'var(--gold)', color: 'white', action: () => changePointWhen(dk, pi, si) },
+        { text: 'Change wording', action: () => showModal('Change the wording', [
+            { text: 'Save', bg: 'var(--gold)', color: 'white', action: val => {
+                if (!val) return;
+                const db = getDB(), snap = snapshotNow(), f = findPoint(db, dk, pi, si);
+                if (!f) return;
+                f.copies.forEach(x => { x.text = val; });
+                commitWithUndo(db, snap, 'Point updated');
+                renderCurrent();
+            } },
+            { text: 'Cancel', isCancel: true, action: () => {} }
+        ], true, s.text) },
+        { text: 'Delete point', bg: 'var(--terracotta)', color: 'white', action: () => deleteSub(dk, pi, si) },
+        { text: 'Cancel', isCancel: true, action: () => {} }
+    ]);
+}
+
+function changePointWhen(dk, pi, si, prefill) {
+    const apply = sched => {
+        const db = getDB(), snap = snapshotNow(), f = findPoint(db, dk, pi, si);
+        if (!f) return;
+        f.copies.forEach(x => { if (sched) x.sched = JSON.parse(JSON.stringify(sched)); else delete x.sched; });
+        commitWithUndo(db, snap, sched ? `Now ${describePoint(sched).replace(/^\w/, c => c.toLowerCase())}` : 'Now whenever its prayer comes up');
+        renderCurrent();
+    };
+    showModal('When should it come up?', [
+        { text: 'Save', bg: 'var(--gold)', color: 'white', action: val => {
+            const w = parseWhen(val || '');
+            if (w.unknown) { showToast(`I didn't understand “${val}”. Try “next Tuesday” or “every other Sunday”.`); return changePointWhen(dk, pi, si, val); }
+            apply(w.sched);
+        } },
+        { text: 'Whenever its prayer comes up', action: () => apply(null) },
+        { text: 'Cancel', isCancel: true, action: () => {} }
+    ], true, prefill || '');
+    // Placeholder and a live reading of what was typed.
+    const field = document.getElementById('modalField');
+    field.placeholder = 'next Tuesday, every other Sunday, until Easter…';
+    field.setAttribute('autocapitalize', 'off');
+    const preview = document.createElement('div');
+    preview.className = 'when-preview';
+    field.after(preview);
+    const show = () => {
+        const v = field.value.trim();
+        if (!v) { preview.textContent = ''; return; }
+        const w = parseWhen(v);
+        preview.textContent = w.unknown ? 'Not sure what that means yet…' : w.sched ? '→ ' + w.label.replace(/^on /, 'On ').replace(/^\w/, c => c.toUpperCase()) : '→ Whenever its prayer comes up';
+        preview.classList.toggle('unsure', !!w.unknown);
+    };
+    field.addEventListener('input', show);
+    show();
+    setTimeout(() => field.focus(), 50);
 }
 
 window.onDataReady = signedIn => {
@@ -616,7 +732,7 @@ function prayerRow(db, vKey, { p, key, only, meta, drag, menu }) {
             : s.date ? `<span class="sub-date">${esc(shortDate(s.date))}</span>` : '';
         return `
         <div class="sub-item ${s.sched && !on ? 'sub-off' : ''}">
-            <span class="sub-text">• ${esc(s.text)}${tag}</span>
+            <span class="sub-text tappable" role="button" tabindex="0" onclick="event.stopPropagation(); editPoint('${key}', ${p.id}, ${s.id})" onkeydown="if(event.key==='Enter'){event.stopPropagation(); editPoint('${key}', ${p.id}, ${s.id})}">• ${esc(s.text)}${tag}</span>
             <button class="icon-btn sub-delete" aria-label="Delete point" onclick="event.stopPropagation(); deleteSub('${key}', ${p.id}, ${s.id})">🗑</button>
         </div>`;
     }).join('');
