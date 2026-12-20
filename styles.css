@@ -370,4 +370,15 @@ body.sheet-open { overflow: hidden; }
 .sub-text.tappable { cursor: pointer; }
 .sub-text.tappable:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 4px; }
 .when-preview { margin: -8px 2px 14px; font-size: 0.9rem; color: var(--primary); min-height: 1.2em; text-align: left; }
-.when-preview.unsure { color: var(--text-light, #8a8a8a); font-style: italic; }
+.when-preview.unsure { color: var(--muted); font-style: italic; }
+
+/* New Prayer sheet: type when in plain words */
+.ap-when { margin: 2px 0 10px; }
+.ap-when input { width: 100%; box-sizing: border-box; padding: 12px 14px; border-radius: 12px; border: 1.5px solid var(--sand); background: var(--card-bg); color: inherit; font-size: 1rem; font-family: inherit; outline: none; }
+.ap-when input:focus { border-color: var(--gold); }
+.ap-when-preview { min-height: 1.2em; margin: 6px 4px 0; font-size: 0.9rem; color: var(--primary); }
+.ap-when-preview:empty { display: none; }
+.ap-when-preview.unsure { color: var(--muted); font-style: italic; }
+.ap-when-or { margin: 10px 4px 2px; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.6; }
+.ap-typed { opacity: 0.4; transition: opacity 0.15s; }
+.ap-typed:focus-within, .ap-typed:hover { opacity: 0.75; }

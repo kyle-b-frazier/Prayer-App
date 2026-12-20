@@ -91,6 +91,12 @@
                     <textarea id="prayerInput" placeholder="e.g. Sam, safe travels"></textarea>
                     <div id="addExtra" class="ap-extra"></div>
                     <span class="ap-q" id="addHowLabel">How often?</span>
+                    <div class="ap-when" id="addWhen">
+                        <input type="text" id="addWhenInput" autocomplete="off" autocapitalize="off" enterkeyhint="done" aria-describedby="addWhenPreview"
+                               placeholder="Type it: next Tuesday, every other Sunday…" oninput="apWhenInput(this.value)">
+                        <div class="ap-when-preview" id="addWhenPreview" aria-live="polite"></div>
+                        <div class="ap-when-or" id="addWhenOr">or choose</div>
+                    </div>
                     <div class="ap-opts" id="addOpts"></div>
                     <div id="addBody"></div>
                 </div>

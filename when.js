@@ -369,7 +369,8 @@
             if (r.sched.type === 'daily') return span(t0, end);
             if (r.sched.type === 'date') return null;
             const sched = Object.assign({}, r.sched, { end: dateKey(end) });
-            if (r.first) return { sched, label: r.label.replace(/, starting .*$/, '') + `, ${md(r.first)} – ${md(end)}` };
+            const first = r.first || (r.sched.start && parseKey(r.sched.start) > t0 ? parseKey(r.sched.start) : null);
+            if (first) return { sched, label: r.label.replace(/, starting .*$/, '') + `, ${md(first)} – ${md(end)}` };
             return { sched, label: r.label + ' until ' + md(end) };
         }
         // A repeating schedule that starts later: "every Tuesday starting next week".

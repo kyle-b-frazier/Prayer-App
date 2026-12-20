@@ -50,7 +50,8 @@ function addDefaults() {
         mMode: 'spread', occ: [], mDays: [], mNote: '', mRepeat: true, spreadN: 3,
         start: null, end: null, untilEnd: null, calMonth: new Date(now.getFullYear(), now.getMonth(), 1),
         date: '', yearly: false,
-        list: '', listSec: '', listRhythm: 'month', newListName: '', newListCad: 'month'
+        list: '', listSec: '', listRhythm: 'month', newListName: '', newListCad: 'month',
+        whenText: '', whenW: null
     };
 }
 
@@ -64,6 +65,8 @@ function openAdd(opts = {}, text = '') {
     input.placeholder = F.point ? 'e.g. Surgery on Thursday' : 'e.g. Pastor’s Sunday sermon';
     document.getElementById('addTextLabel').innerText = F.point ? `New point for ${F.point.name}` : 'Who or what are you praying for?';
     document.getElementById('addHowLabel').innerText = F.point ? 'When should it come up?' : 'How often?';
+    document.getElementById('addWhenInput').value = '';
+    document.getElementById('addWhenInput').placeholder = F.point ? 'Type it: next Tuesday, every Sunday in January…' : 'Type it: next Tuesday, every other Sunday, until Easter…';
     document.getElementById('addOverlay').hidden = false;
     document.body.classList.add('sheet-open');
     document.getElementById('addScroll').scrollTop = 0;
@@ -79,6 +82,8 @@ function closeAdd() {
 
 function setAddKind(k) {
     F.kind = k;
+    // Picking a tile takes over from anything typed in the "when" box.
+    if (F.whenText) { F.whenText = ''; F.whenW = null; document.getElementById('addWhenInput').value = ''; }
     if (k === 'few' && F.spreadN < 2) F.spreadN = 3;
     renderAdd();
 }
@@ -104,6 +109,8 @@ function renderAdd() {
         if (!F.list) extra.push(`<button type="button" class="ap-link" onclick="closeAdd(); openListForm()">Lots of names? Add a whole list at once →</button>`);
     }
     document.getElementById('addExtra').innerHTML = extra.join('');
+    document.getElementById('addWhen').style.display = whenAllowed() ? '' : 'none';
+    apWhenShow();
     document.getElementById('addHowLabel').style.display = canList && F.list === 'new' ? 'none' : '';
     if (canList && F.list) {
         // Going into a list: the list's rhythm applies, so the "How often" tiles step aside.
@@ -407,8 +414,39 @@ function apCalNav(d) { F.calMonth = new Date(F.calMonth.getFullYear(), F.calMont
 
 function listJoin(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
 
+// ---- Typing when in plain words ("next Tuesday", "every other Sunday until Easter") ----
+// Offered for a new prayer on its own and for a point; a list sets its own rhythm, and edits keep the tiles.
+function whenAllowed() { return !!F && !F.move && (F.point ? true : F.mode === 'new' && !F.list); }
+function whenTyped() { return whenAllowed() && !!F.whenText.trim(); }
+function apWhenInput(v) {
+    F.whenText = v;
+    F.whenW = v.trim() ? parseWhen(v) : null;
+    apWhenShow();
+    renderAddSummary();
+}
+function apWhenShow() {
+    if (!F) return;
+    const typed = whenTyped(), w = F.whenW, prev = document.getElementById('addWhenPreview');
+    prev.classList.toggle('unsure', !!(typed && w.unknown));
+    prev.textContent = !typed ? '' : w.unknown ? 'Not sure what that means yet…' : '→ ' + whenWords(w).replace(/^on /, 'On ').replace(/^\w/, c => c.toUpperCase());
+    ['addOpts', 'addBody', 'addSide'].forEach(id => document.getElementById(id).classList.toggle('ap-typed', typed && !w.unknown));
+    document.getElementById('addWhenOr').textContent = typed && !w.unknown ? 'or tap a choice below instead' : 'or choose';
+}
+// The typed "when" in words, as the summary and preview say it.
+function whenWords(w) {
+    if (w.sched) return w.label;
+    if (F.point) return `whenever ${F.point.name} comes up`;
+    return w.ongoing ? 'every day until it’s answered' : 'today';
+}
+
 // What the current choice means, in words; ok is false until the choice is complete.
 function addSchedule() {
+    if (whenTyped()) {
+        const w = F.whenW;
+        if (w.unknown) return { ok: false, text: `I didn't understand “${F.whenText.trim()}”. Try “next Tuesday” or “every other Sunday”, or tap a choice.` };
+        if (F.point && !w.sched) return { ok: true, text: '', always: true };
+        return { ok: true, text: whenWords(w) + '.' };
+    }
     const long = k => parseDateKey(k).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
     if (F.kind === 'always') return { ok: true, text: '' };
     if (F.kind === 'daily') return { ok: true, text: 'every day.' };
@@ -464,8 +502,8 @@ function renderAddSummary() {
     el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>${
         !text ? 'Write who or what you are praying for.' :
         !sc.ok ? esc(sc.text) :
-        F.point && F.kind === 'always' ? `<b>${esc(name)}</b> will show under ${esc(F.point.name)} whenever it comes up.` :
-        F.point && F.kind === 'until' ? `<b>${esc(name)}</b> will show under ${esc(F.point.name)} ${esc(sc.text)}` :
+        F.point && (sc.always || (F.kind === 'always' && !whenTyped())) ? `<b>${esc(name)}</b> will show under ${esc(F.point.name)} whenever ${esc(F.point.name)} comes up.` :
+        F.point && F.kind === 'until' && !whenTyped() ? `<b>${esc(name)}</b> will show under ${esc(F.point.name)} ${esc(sc.text)}` :
         F.point ? `<b>${esc(name)}</b> will bring up ${esc(F.point.name)} ${esc(sc.text)}${sc.next ? `<span class="ap-next">${esc(sc.next)}</span>` : ''}` :
         `<b>${esc(name)}</b> will come up ${esc(sc.text)}${sc.next ? `<span class="ap-next">${esc(sc.next)}</span>` : ''}`}</span>`;
     document.getElementById('addSaveBtn').disabled = !ready;
@@ -513,6 +551,11 @@ function saveNewPrayer() {
         saveDB(db); closeAdd(); refreshAll(); showToast('Point added');
         return;
     }
+    if (whenTyped() && !F.point) {
+        const said = addOwnPrayer(db, text, F.whenW);
+        saveDB(db); closeAdd(); refreshAll(); showToast(`Prayer added, ${said}`);
+        return;
+    }
     let subs = [];
     if (F.move) { subs = JSON.parse(JSON.stringify(F.move.subs || [])); removeMoveSource(db, F.move); }
     const dayNames = F.days.slice().sort().map(i => weekDays[i]);
@@ -532,6 +575,7 @@ function saveNewPrayer() {
 
 // The schedule stored on a point; null means "whenever the person or prayer it belongs to comes up".
 function pointRule() {
+    if (whenTyped()) return F.whenW.sched;
     if (F.kind === 'daily') return { type: 'daily' };
     if (F.kind === 'days') return { type: 'days', wds: F.days.slice().sort() };
     if (F.kind === 'monthly') return { type: 'nth', occ: F.occ.slice(), wds: F.mDays.slice(), recurring: F.mRepeat, month: monthKey(new Date()) };
